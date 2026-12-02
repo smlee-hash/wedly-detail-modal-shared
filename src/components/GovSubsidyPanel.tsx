@@ -113,6 +113,26 @@ export type GovSubsidyPanelConfig = {
   conditionBasicDomain?: string;
 };
 
+/** 상세창 통합 「히스토리」 탭이 historySource 에 넘기는 것. 하이브 상세창은 이 분야 묶음의 행(rows)만 넘긴다. */
+export type GovHistorySourceContext = {
+  rows: SectionPanelProps["rows"];
+  /** 받기만 하고 쓰지 않는다 — 쓰면 패널과 다른 줄을 고른다. */
+  allRows?: SectionPanelProps["rows"];
+  primaryRow: Record<string, unknown>;
+  isAdmin: boolean;
+  /** 저장 뒤 상세 다시 읽기. */
+  onSaved?: () => void;
+  /** 상세창이 분야 행을 못 불러왔으면 참. */
+  rowsLoadFailed?: boolean;
+};
+
+/** historySource 가 돌려주는 것 — 통합 탭이 읽고 쓰는 통로와 쓰기 가능 여부·폴링 여부. */
+export type GovHistorySourceSpec = {
+  adapter: Pick<HistoryAdapter, "fetch" | "create" | "edit" | "remove"> & { uploadImage?: (file: File) => Promise<string> };
+  writable: boolean;
+  poll?: boolean;
+};
+
 type SubTab = "history" | "contract" | "settlement" | "refund" | "meetings";
 const SUB_TABS: { key: SubTab; label: string }[] = [
   { key: "history", label: "히스토리" },
@@ -142,6 +162,20 @@ async function commentsJson(res: Response): Promise<UnifiedComment[]> {
   if (d && Array.isArray(d.illuaComments)) return d.illuaComments;
   if (d && Array.isArray(d.hiveComments)) return d.hiveComments;
   return [];
+}
+
+// 행을 못 불러온 동안 첫 글을 막는 안내 — 패널 잠금 상자의 두 번째 문장과 같은 뜻.
+const GOV_HISTORY_LOCK_TEXT = "지금 글을 남기면 이 회사에 계약 줄이 새로 생길 수 있어 입력을 잠갔습니다. 화면을 새로 고친 뒤 다시 열어 주세요.";
+
+// 히스토리 이미지 붙여넣기 업로드 — 패널과 통합 탭이 같은 규칙을 쓰도록 한 곳에 둔다.
+async function uploadGovHistoryImage(uploadPath: string | undefined, file: File): Promise<string> {
+  const fd = new FormData();
+  const ext = file.name.split(".").pop() || "png";
+  fd.append("file", file, `paste_${Date.now()}.${ext}`);
+  const res = await fetch(uploadPath ?? "/api/upload", { method: "POST", body: fd });
+  const j = await res.json().catch(() => null);
+  if (!j?.success || !j?.data?.url) throw new Error("이미지 업로드에 실패했습니다.");
+  return j.data.url as string;
 }
 
 // 댓글 한 건의 id(문자열/숫자). 없으면 빈 문자열 = 어느 계약 댓글인지 기억할 수 없는 댓글.
@@ -264,11 +298,13 @@ function createOwnerHistory(args: {
 
 /** 앱별 설정을 받아 정부지원금 섹션 패널 컴포넌트를 만든다(sectionPanels 에 주입). */
 export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
-  function GovSubsidyPanel({ rows, primaryRow, isAdmin, onSaved, adapter, onSubTabChange }: SectionPanelProps & {
+  function GovSubsidyPanel({ rows, primaryRow, isAdmin, onSaved, adapter, onSubTabChange, hiddenSubTabs }: SectionPanelProps & {
     /** 바깥 탭 줄이 있는 배치에서 「지금 고른 탭」을 알려 주는 통로. 미전달이면 내부 상태만(이 갈래 기본).
      *  ★여기서는 바깥 값을 읽지 않는다 — 읽으면 「항목 없어도 히스토리로 먼저 연다」(재작업 2026-07-15)가
      *  되돌아간다. 바깥이 탭 줄을 그리는 배치가 이 갈래에 들어올 때 그때 읽도록 넓힌다(ERP NO.190 참고). */
     onSubTabChange?: (t: string) => void;
+    /** 숨길 하위 탭 키. 상세창이 통합 히스토리 탭을 켜면 ["history"]. 미전달이면 불변. */
+    hiddenSubTabs?: string[];
   }) {
     const policyRows = config.filterPolicyRows(rows);
     // 항목이 없어도 히스토리로 먼저 연다 — 첫 메모 입력칸(또는 안내)이 바로 보이게(재작업 2026-07-15).
@@ -348,15 +384,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
           ? (async () => blocked())
           : async ({ commentId }) =>
               commentsJson(await fetch(url, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ commentId }) })),
-        uploadImage: async (file: File) => {
-          const fd = new FormData();
-          const ext = file.name.split(".").pop() || "png";
-          fd.append("file", file, `paste_${Date.now()}.${ext}`);
-          const res = await fetch(config.uploadPath ?? "/api/upload", { method: "POST", body: fd });
-          const j = await res.json().catch(() => null);
-          if (!j?.success || !j?.data?.url) throw new Error("이미지 업로드에 실패했습니다.");
-          return j.data.url as string;
-        },
+        uploadImage: (file: File) => uploadGovHistoryImage(config.uploadPath, file),
       };
       if (!historyOwnerIds) return base;
       // 소유 계약 분리: 읽기·쓰기만 소유 계약 통로로 바꾸고, 보기 전용 차단·이미지 업로드는 위 기존 것을 그대로 쓴다.
@@ -487,6 +515,16 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       conditionFieldOptions: condOpts,
     };
 
+    // 숨긴 하위 탭은 줄에서 빼고, 지금 탭이 숨겨졌으면 남은 첫 탭을 보인다(main 갈래 상세창과 같은 꼴).
+    // 아무것도 안 숨기면 SUB_TABS·subTab 그대로라 글자가 달라지지 않는다.
+    const hiddenKeys = hiddenSubTabs ?? [];
+    const displaySubTabs = hiddenKeys.length ? SUB_TABS.filter((t) => !hiddenKeys.includes(t.key)) : SUB_TABS;
+    const shownSubTab: SubTab = !hiddenKeys.length
+      ? subTab
+      : displaySubTabs.some((t) => t.key === subTab)
+        ? subTab
+        : (displaySubTabs[0]?.key ?? subTab);
+
     return (
       <div className="flex flex-col">
         {err && (
@@ -523,7 +561,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
 
         {/* 하위 탭 바 — 알약형 */}
         <div className="flex items-center gap-1 overflow-x-auto border-b border-wedly-bd/60 bg-wedly-bg-gray/50 px-4 py-2">
-          {SUB_TABS.map(({ key, label }) => (
+          {displaySubTabs.map(({ key, label }) => (
             <button
               key={key}
               onClick={() => {
@@ -532,7 +570,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
                 if (typeof onSubTabChange === "function") onSubTabChange(key);
               }}
               className={`flex-shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-semibold transition-colors ${
-                subTab === key ? "bg-wedly-bg-blue text-wedly-accent-ink" : "text-wedly-t2 hover:bg-wedly-bg-gray hover:text-wedly-t2"
+                shownSubTab === key ? "bg-wedly-bg-blue text-wedly-accent-ink" : "text-wedly-t2 hover:bg-wedly-bg-gray hover:text-wedly-t2"
               }`}
             >
               {label}
@@ -541,7 +579,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
         </div>
 
         <div className="flex-1">
-          {subTab === "history" && (
+          {shownSubTab === "history" && (
             <div className="p-4">
               {historyGate === "panel" ? (
                 <HistoryPanel
@@ -594,28 +632,28 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
             </div>
           )}
 
-          {subTab === "contract" && (
+          {shownSubTab === "contract" && (
             <div className="p-4">
               {config.renderSubTabHeader?.({ subTab: "contract", entryId })}
               <SettlementInfoTab {...settlementCommon} rawValue={data["계약정보_차수"] ?? null} onSave={onSaveFor("계약정보_차수")} storagePrefix="contract" addButtonSuffixOverride="계약" renderTierBadge={config.renderTierBadge ? (i: number, tid: string, dup?: boolean) => config.renderTierBadge!({ entryId, kind: "contract", index: i, tierId: tid, tierIdDuplicated: dup }) : undefined} fieldsApiPath={config.contractFieldsPath} sectionTitle="계약정보" />
             </div>
           )}
 
-          {subTab === "settlement" && (
+          {shownSubTab === "settlement" && (
             <div className="p-4">
               {config.renderSubTabHeader?.({ subTab: "settlement", entryId })}
               <SettlementInfoTab {...settlementCommon} rawValue={data["정산정보"] ?? null} onSave={onSaveFor("정산정보")} storagePrefix="settlement" renderTierBadge={config.renderTierBadge ? (i: number, tid: string, dup?: boolean) => config.renderTierBadge!({ entryId, kind: "settlement", index: i, tierId: tid, tierIdDuplicated: dup }) : undefined} fieldsApiPath={config.settlementFieldsPath} sectionTitle="정산정보" />
             </div>
           )}
 
-          {subTab === "refund" && (
+          {shownSubTab === "refund" && (
             <div className="p-4">
               {config.renderSubTabHeader?.({ subTab: "refund", entryId })}
               <SettlementInfoTab {...settlementCommon} rawValue={data["환불정보_차수"] ?? null} onSave={onSaveFor("환불정보_차수")} storagePrefix="refund" renderTierBadge={config.renderTierBadge ? (i: number, tid: string, dup?: boolean) => config.renderTierBadge!({ entryId, kind: "refund", index: i, tierId: tid, tierIdDuplicated: dup }) : undefined} fieldsApiPath={config.refundFieldsPath} sectionTitle="환불정보" />
             </div>
           )}
 
-          {subTab === "meetings" && (
+          {shownSubTab === "meetings" && (
             <div className="p-4">
               <MeetingsTab readOnly={!canEditValues} rawValue={data["_meetings"] ?? null} onSave={canEditValues ? (json: string) => saveOrCreate("_meetings", json) : () => {}} />
             </div>
@@ -624,7 +662,138 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       </div>
     );
   }
-  return GovSubsidyPanel;
+
+  // 같은 회사 첫 글이 동시에 가도 계약 줄은 하나만 만들게 묶는다. 통합 탭은 패널처럼 부품 상태(ref)가 없어 공장 안에 둔다.
+  const createdContracts = new Map<string, Promise<string>>();
+  const contractKeyOf = (primaryRow: Record<string, unknown>) =>
+    JSON.stringify([config.ownSource, primaryRow["_id"] ?? null, String(primaryRow["15사업자번호"] ?? primaryRow["04사업자번호"] ?? "")]);
+
+  function createContractOnce(primaryRow: Record<string, unknown>): Promise<string> {
+    const key = contractKeyOf(primaryRow);
+    const pending = createdContracts.get(key);
+    if (pending) return pending;
+    if (!config.createContract) return Promise.reject(new Error("이 앱에서는 새 계약을 만들 수 없습니다."));
+    // 실패한 기록은 지워 다음 시도가 다시 만들게 한다.
+    const made = config.createContract(primaryRow).catch((e) => {
+      createdContracts.delete(key);
+      throw e;
+    });
+    createdContracts.set(key, made);
+    return made;
+  }
+
+  /**
+   * 상세창 통합 「히스토리」 탭용 통로. 위 패널의 히스토리 하위 탭과 같은 저장 규칙을 같은 계산으로 다시 한다.
+   * 훅이 없는 보통 함수라 패널 부품 밖에서 부른다. 이 분야 묶음의 행(ctx.rows)만 쓴다.
+   */
+  function historySource(ctx: GovHistorySourceContext): GovHistorySourceSpec {
+    const policyRows = config.filterPolicyRows(ctx.rows);
+    const historyRows = config.filterHistoryRows ? config.filterHistoryRows(ctx.rows) : null;
+    const historyOwnerIds = historyRows ? Array.from(new Set(historyRows.map((r) => r.entryId).filter(Boolean))) : null;
+    // 통합 탭엔 계약 고르기 알약이 없다 — 패널의 시작값과 같은 첫 계약을 쓴다.
+    const policyEntryId = policyRows[0]?.entryId ?? "";
+    const historyEntryId = historyOwnerIds ? (historyOwnerIds[0] ?? "") : policyEntryId;
+
+    // 앞서 만든 계약 줄이 목록에 보이면 기록을 비운다 — 그 줄이 나중에 사라져도 옛 id 로 쓰지 않게.
+    const madeKey = contractKeyOf(ctx.primaryRow);
+    const made = createdContracts.get(madeKey);
+    if (made) {
+      void made.then(
+        (id) => {
+          if (createdContracts.get(madeKey) === made && policyRows.some((r) => r.entryId === id)) createdContracts.delete(madeKey);
+        },
+        () => {},
+      );
+    }
+
+    const canEditValues = config.editable && (ctx.isAdmin || config.allowNonAdminEdit === true);
+    const canWriteHistory = config.commentsReadOnly !== true;
+    const gate = resolveHistoryGate({
+      entryId: historyEntryId,
+      canEditValues,
+      canWriteHistory,
+      hasCreateContract: Boolean(config.createContract),
+      rowsLoadFailed: ctx.rowsLoadFailed === true,
+    });
+
+    const ro = config.commentsReadOnly === true;
+    const blocked = async (): Promise<UnifiedComment[]> => {
+      throw new Error("이 앱에서는 정부지원금 히스토리를 작성할 수 없습니다. ERP 또는 일루아에서 작성해 주세요.");
+    };
+    const uploadImage = (file: File) => uploadGovHistoryImage(config.uploadPath, file);
+
+    if (gate === "panel") {
+      if (historyOwnerIds) {
+        const owned = createOwnerHistory({ ownerIds: historyOwnerIds, primaryId: historyEntryId, commentsPath: config.commentsPath });
+        return {
+          adapter: {
+            fetch: owned.fetch,
+            create: ro ? blocked : owned.create,
+            edit: ro ? blocked : owned.edit,
+            remove: ro ? blocked : owned.remove,
+            uploadImage,
+          },
+          writable: !ro,
+          poll: true,
+        };
+      }
+      // 이력 줄을 따로 안 고르면 패널과 같은 한 줄 통로(고른 계약 하나).
+      const url = config.commentsPath(historyEntryId);
+      const send = async (method: string, payload: Record<string, unknown>) =>
+        commentsJson(await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }));
+      return {
+        adapter: {
+          fetch: async () => ({ comments: await commentsJson(await fetch(url, { cache: "no-store" })) }),
+          create: ro ? blocked : async ({ text, category }) => send("POST", { text, category }),
+          edit: ro ? blocked : async ({ commentId, text }) => send("PATCH", { commentId, text }),
+          remove: ro ? blocked : async ({ commentId }) => send("DELETE", { commentId }),
+          uploadImage,
+        },
+        writable: !ro,
+        poll: true,
+      };
+    }
+
+    if (gate === "loadFailed") {
+      // 행을 못 불러온 상태에서 쓰면 계약 줄이 새로 생길 수 있어 읽기·쓰기를 모두 막는다.
+      const locked = async (): Promise<never> => {
+        throw new Error(GOV_HISTORY_LOCK_TEXT);
+      };
+      return { adapter: { fetch: locked, create: locked, edit: locked, remove: locked }, writable: false, poll: false };
+    }
+
+    if (gate === "composer") {
+      // 이력 줄이 없다 — 첫 글이 계약 줄(없으면 새로 만든 줄)에 쓰인다.
+      return {
+        adapter: {
+          fetch: async () => ({ comments: [] }),
+          create: async ({ text, category }) => {
+            const id = policyEntryId || (await createContractOnce(ctx.primaryRow));
+            // 실패는 commentsJson 이 던지는 그대로 거절한다 — 빈 목록 성공으로 바꾸면 쓴 글이 사라진다.
+            const list = await commentsJson(
+              await fetch(config.commentsPath(id), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, category }) }),
+            );
+            ctx.onSaved?.();
+            return list;
+          },
+          edit: async () => {
+            throw new Error("아직 남겨진 히스토리가 없습니다.");
+          },
+          remove: async () => {
+            throw new Error("아직 남겨진 히스토리가 없습니다.");
+          },
+          uploadImage,
+        },
+        writable: true,
+        poll: false,
+      };
+    }
+
+    // 보기 전용 앱·비관리자·자동생성 불가 — 읽을 것도 쓸 것도 없다.
+    return { adapter: { fetch: async () => ({ comments: [] }), create: blocked, edit: blocked, remove: blocked }, writable: false, poll: false };
+  }
+
+  return Object.assign(GovSubsidyPanel, { historySource });
 }
 
 /** 항목이 없을 때 첫 히스토리 메모 입력칸 — 저장하면 정부지원금 항목이 자동생성된다. */
