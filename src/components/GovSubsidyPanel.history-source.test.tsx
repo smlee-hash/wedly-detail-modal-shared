@@ -301,3 +301,26 @@ it("14 uploadImage 는 패널과 같은 규칙이다(uploadPath 로 file 을 pas
   )));
   await expect(uploadImage(new File(["x"], "그림.png"))).rejects.toThrow("이미지 업로드에 실패했습니다.");
 });
+
+it("15 행 없음 + createContract 있음(첫 글이 계약 줄을 만듦): createsOnFirstWrite 가 참이다", () => {
+  const createContract = vi.fn<NonNullable<GovSubsidyPanelConfig["createContract"]>>(async () => "created-policy");
+  const spec = createGovSubsidyPanel(makeConfig({ createContract })).historySource(ctxOf(asRows()));
+  expect(spec.writable).toBe(true);
+  expect(spec.createsOnFirstWrite).toBe(true);
+  expect(createContract).toHaveBeenCalledTimes(0);
+});
+
+it("16 계약 줄은 있고 이력 줄 필터가 그 줄을 빼면(그 줄에 붙임) createsOnFirstWrite 가 거짓이다", () => {
+  const createContract = vi.fn<NonNullable<GovSubsidyPanelConfig["createContract"]>>(async () => "created-policy");
+  const Panel = createGovSubsidyPanel(makeConfig({ createContract, filterHistoryRows: () => [] }));
+  const spec = Panel.historySource(ctxOf(asRows(govRow("P1"))));
+  expect(spec.writable).toBe(true);
+  expect(spec.createsOnFirstWrite).toBe(false);
+});
+
+it("17 이력 줄이 있으면(기존 줄에 씀) createsOnFirstWrite 가 참이 아니다", () => {
+  const createContract = vi.fn<NonNullable<GovSubsidyPanelConfig["createContract"]>>(async () => "created-policy");
+  const spec = createGovSubsidyPanel(makeConfig({ createContract })).historySource(ctxOf(asRows(govRow("A"), freeRow("B"))));
+  expect(spec.writable).toBe(true);
+  expect(spec.createsOnFirstWrite === true).toBe(false);
+});
