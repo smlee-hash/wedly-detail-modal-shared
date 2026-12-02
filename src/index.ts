@@ -20,7 +20,7 @@ export { createGovSubsidyPanel } from "./components/GovSubsidyPanel";
 // (NO.190: 이 계산이 어긋나 「정산정보를 눌러도 계약 카드」가 배포본까지 새어 나갔다.)
 export { resolveGovSubTab, isGovSubTab, GOV_SUB_TABS } from "./components/gov-subtab";
 export type { GovSubTab } from "./components/gov-subtab";
-export type { GovSubsidyPanelConfig } from "./components/GovSubsidyPanel";
+export type { GovSubsidyPanelConfig, GovHistorySourceContext, GovHistorySourceSpec } from "./components/GovSubsidyPanel";
 export type { GovFeeEditRequestV1, GovPolicyFieldSaveOptions } from "./components/gov-fee-edit-binding";
 
 // 분야(섹션)별 정산 탭 래퍼 — 앱별 정산 칸/설정 주소(settlementApiBase) 주입.

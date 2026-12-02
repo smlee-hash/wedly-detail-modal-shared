@@ -147,6 +147,34 @@ export type GovSubsidyPanelConfig = {
   settlementConsultantNotice?: boolean;
 };
 
+/**
+ * 통합 히스토리 탭이 historySource 에 넘기는 상세창 정보.
+ * ui-shared 는 이 꾸러미의 peer 라 타입을 가져오지 않고, 같은 이름의 칸만 둔다 — 그쪽 그룹 정보를 그대로 넘겨도 맞는다.
+ */
+export type GovHistorySourceContext = {
+  /** 이 분야 묶음의 행. */
+  rows: SectionPanelProps["rows"];
+  /** 이 회사의 모든 분야 행. 있으면 rows 대신 이것을 쓴다(상세창이 패널에 넘기는 규칙과 같다). */
+  allRows?: SectionPanelProps["rows"];
+  /** 상세창 기준 행. */
+  primaryRow: Record<string, unknown>;
+  isAdmin: boolean;
+  /** 저장 뒤 상세 다시 읽기. */
+  onSaved?: () => void;
+  /** 상세창이 분야 행을 못 불러왔으면 참. */
+  rowsLoadFailed?: boolean;
+};
+
+/** historySource 가 돌려주는 통합 히스토리 탭 연결부 — ui-shared 의 같은 이름 연결부에 그대로 들어가는 꼴이다. */
+export type GovHistorySourceSpec = {
+  adapter: Pick<HistoryAdapter, "fetch" | "create" | "edit" | "remove"> & { uploadImage?: (file: File) => Promise<string> };
+  writable: boolean;
+  poll?: boolean;
+  composerExtra?: ReactNode;
+  onSent?: (text: string) => void | Promise<void>;
+  buildKakaoReport?: (originalId: string) => Promise<string | null>;
+};
+
 type SubTab = GovSubTab;
 const SUB_TABS = GOV_SUB_TABS;
 type MergedTierSaveState = { saving: boolean; resetRevision: number; error: string | null };
@@ -444,6 +472,17 @@ function createOwnerHistory(args: {
   };
 }
 
+/** 붙여넣은 그림을 올려 주소를 받는다. 패널 히스토리와 통합 히스토리 탭이 같은 규칙을 쓰도록 한 곳에 둔다. */
+async function uploadGovHistoryImage(uploadPath: string | undefined, file: File): Promise<string> {
+  const fd = new FormData();
+  const ext = file.name.split(".").pop() || "png";
+  fd.append("file", file, `paste_${Date.now()}.${ext}`);
+  const res = await fetch(uploadPath ?? "/api/upload", { method: "POST", body: fd });
+  const j = await res.json().catch(() => null);
+  if (!j?.success || !j?.data?.url) throw new Error("이미지 업로드에 실패했습니다.");
+  return j.data.url as string;
+}
+
 /** 앱별 설정을 받아 정부지원금 섹션 패널 컴포넌트를 만든다(sectionPanels 에 주입). */
 export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
   // 바깥 도메인 탭이 패널을 없애도 같은 고객·소유자 순서·컨테이너의 미확인 저장은 유지한다.
@@ -635,6 +674,109 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     if (!creation || creation.createdId === null || creation.users > 0) return;
     if (observedEntryIds.includes(creation.createdId)) contractCreations.delete(panelScope);
   };
+  /**
+   * 통합 히스토리 탭용 연결부. 패널의 히스토리 하위 탭과 같은 저장 규칙(어느 계약 줄에 쓰나·첫 글이면 줄 만들기·못 불러오면 잠그기)을
+   * 훅 없이 다시 계산한다. 패널 코드를 건드리지 않으려고 같은 식을 여기에 한 번 더 쓴다.
+   * 같은 공장 안에 두는 이유: 패널과 통합 탭이 첫 계약 줄 만들기 기록(contractCreations)을 함께 써야, 동시에 첫 글을 써도 계약 줄이 둘 생기지 않는다.
+   */
+  function historySource(ctx: GovHistorySourceContext): GovHistorySourceSpec {
+    // 상세창이 패널에 넘기는 규칙과 같다 — 모든 분야 행이 있으면 그것에서 고른다.
+    const all = ctx.allRows && ctx.allRows.length > 0 ? ctx.allRows : ctx.rows;
+    const policyRows = config.filterPolicyRows(all);
+    const historyRows = config.filterHistoryRows?.(all) ?? policyRows;
+    const historyIds = historyRows.map((r) => r.entryId);
+    const policyEntryId = policyRows[0]?.entryId ?? "";
+    // 아래 네 줄은 패널 안의 companyId~panelScope 와 같은 식이다 — 같은 회사는 같은 panelScope 로 첫 줄 만들기를 나눠 쓴다.
+    const companyId = ctx.primaryRow["_id"];
+    const hasCompanyId = companyId !== undefined && companyId !== null && companyId !== "";
+    const anchorKey = hasCompanyId
+      ? ""
+      : String(ctx.primaryRow["15사업자번호"] ?? ctx.primaryRow["04사업자번호"] ?? "");
+    const panelScope = JSON.stringify([config.ownSource, companyId ?? null, anchorKey]);
+    // 만든 줄이 이미 보이면 첫 줄 만들기 기록을 비운다(패널의 효과와 같다).
+    retireObservedCreation(panelScope, policyRows.map((r) => r.entryId));
+
+    const canEditValues = config.editable && (ctx.isAdmin || config.allowNonAdminEdit === true);
+    const canWriteHistory = config.commentsReadOnly !== true;
+    const rowsLoadFailed = ctx.rowsLoadFailed === true;
+    const gate = resolveHistoryGate({ entryId: historyIds[0] ?? "", canEditValues, canWriteHistory, hasCreateContract: Boolean(config.createContract), rowsLoadFailed });
+
+    const uploadImage = (file: File) => uploadGovHistoryImage(config.uploadPath, file);
+    const noComments = async () => ({ comments: [] as UnifiedComment[] });
+    // 패널의 히스토리 탭과 같은 문장.
+    const blocked = async (): Promise<UnifiedComment[]> => {
+      throw new Error("이 앱에서는 정부지원금 히스토리를 작성할 수 없습니다. ERP 또는 일루아에서 작성해 주세요.");
+    };
+
+    if (gate === "panel") {
+      // 이력 줄이 있다 — 줄 여럿을 한 목록으로 읽고, 새 글은 첫 줄에, 고치기·지우기는 그 글이 있는 줄에 보낸다.
+      const primaryId = historyIds[0] ?? "";
+      const owned = createOwnerHistory({ ownerIds: historyIds, primaryId, commentsPath: config.commentsPath });
+      const ro = config.commentsReadOnly === true;
+      const historyComposerExtra = config.historyComposerExtra;
+      const onHistorySent = config.onHistorySent;
+      const buildReport = config.buildKakaoReport;
+      return {
+        adapter: {
+          fetch: owned.fetch,
+          create: ro ? blocked : owned.create,
+          edit: ro ? blocked : owned.edit,
+          remove: ro ? blocked : owned.remove,
+          uploadImage,
+        },
+        writable: !ro,
+        poll: true,
+        composerExtra: historyComposerExtra ? historyComposerExtra(primaryId) : undefined,
+        onSent: onHistorySent ? (text: string) => onHistorySent(primaryId, text) : undefined,
+        // 어느 계약 글인지 모르면 ownerOf 가 던진다 — 그대로 거절해 엉뚱한 보고문을 만들지 않는다.
+        buildKakaoReport: buildReport ? async (originalId: string) => buildReport(owned.ownerOf(originalId), originalId) : undefined,
+      };
+    }
+
+    if (gate === "loadFailed") {
+      // 줄이 안 보이는 까닭이 「못 불러와서」일 수 있다 — 첫 글로 새 계약 줄을 만들지 않게 읽기·쓰기를 모두 막는다.
+      const locked = async (): Promise<never> => { throw new Error(HISTORY_LOCK_BODY); };
+      return { adapter: { fetch: locked, create: locked, edit: locked, remove: locked }, writable: false, poll: false };
+    }
+
+    if (gate === "composer") {
+      // 이력 줄이 없다 — 첫 글을 쓸 때 계약 줄을 고르거나 만든다. 보조칸·저장 뒤 처리·카톡 보고문은 지금 패널의 첫 글 입력칸에도 없다.
+      const acquireOwner = async (): Promise<{ id: string; release: () => void }> => {
+        if (policyEntryId) return { id: policyEntryId, release: () => {} };
+        if (resolveContractLock({ rowsLoadFailed, policyRowCount: policyRows.length })) throw new ContractLockedError();
+        return claimContractOwner(panelScope, ctx.primaryRow);
+      };
+      const noEntry = async (): Promise<UnifiedComment[]> => { throw new Error("아직 남겨진 히스토리가 없습니다."); };
+      return {
+        adapter: {
+          fetch: noComments,
+          create: async ({ text, category }) => {
+            const owner = await acquireOwner();
+            try {
+              // 실패는 commentsJson 이 던진 오류 그대로 올린다 — 빈 목록 성공으로 바꾸면 방금 쓴 글이 사라진 것처럼 보인다.
+              const list = await commentsJson(await fetch(config.commentsPath(owner.id), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ text, category }),
+              }));
+              ctx.onSaved?.();
+              return list;
+            } finally {
+              owner.release();
+            }
+          },
+          edit: noEntry,
+          remove: noEntry,
+          uploadImage,
+        },
+        writable: true,
+        poll: false,
+      };
+    }
+
+    // 보기 전용이고 계약 줄도 만들 수 없다 — 읽을 것도 쓸 수도 없다.
+    return { adapter: { fetch: noComments, create: blocked, edit: blocked, remove: blocked }, writable: false, poll: false };
+  }
   function GovSubsidyPanel({
     rows,
     primaryRow,
@@ -811,15 +953,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
         create: ro ? blocked : owned.create,
         edit: ro ? blocked : owned.edit,
         remove: ro ? blocked : owned.remove,
-        uploadImage: async (file: File) => {
-          const fd = new FormData();
-          const ext = file.name.split(".").pop() || "png";
-          fd.append("file", file, `paste_${Date.now()}.${ext}`);
-          const res = await fetch(config.uploadPath ?? "/api/upload", { method: "POST", body: fd });
-          const j = await res.json().catch(() => null);
-          if (!j?.success || !j?.data?.url) throw new Error("이미지 업로드에 실패했습니다.");
-          return j.data.url as string;
-        },
+        uploadImage: (file: File) => uploadGovHistoryImage(config.uploadPath, file),
       };
     }, [historyEntryIds, historyEntryId]);
 
@@ -1375,7 +1509,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       </div>
     );
   }
-  return GovSubsidyPanel;
+  return Object.assign(GovSubsidyPanel, { historySource });
 }
 
 /** 계약 목록을 못 불러왔을 때 입력 자리를 대신하는 빨간 상자 — 히스토리 탭과 나머지 4개 탭이 같은 모양을 쓴다(본문만 다르다). */
