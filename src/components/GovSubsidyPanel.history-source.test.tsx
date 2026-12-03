@@ -357,6 +357,84 @@ describe("historySource — 이력 줄이 없을 때", () => {
   });
 });
 
+// NO.847 — 예전 패널의 `config.editable || canWriteHistory ? isAdmin : false` 규칙을 통합 탭 분야 설정에 그대로 싣는다.
+// adminCanModify = editable || (commentsReadOnly !== true). panel·composer 문에만 싣고 loadFailed·empty(마지막 막힌 반환)에는 없다.
+describe("historySource — adminCanModify (관리자가 남의 글·다른 앱 글도 고치고 지우는 규칙)", () => {
+  it("panel 문(이력 줄 있음): 값 편집 불가(editable false) + commentsReadOnly 없음이면 참이다", () => {
+    installFetch();
+    const spec = createGovSubsidyPanel(historyConfig({ editable: false })).historySource(ctxOf([govRow("A"), freeRow("B")]));
+
+    expect(spec.adminCanModify).toBe(true);
+  });
+
+  it("panel 문(한 줄 통로, filterHistoryRows 미주입): 값 편집 불가 + commentsReadOnly 없음이면 참이다", () => {
+    installFetch();
+    const spec = createGovSubsidyPanel(baseConfig({ editable: false })).historySource(ctxOf([govRow("A")]));
+
+    expect(spec.adminCanModify).toBe(true);
+  });
+
+  it("panel 문(이력 줄 있음): editable true + commentsReadOnly true 이면 참이다", () => {
+    installFetch();
+    const spec = createGovSubsidyPanel(historyConfig({ editable: true, commentsReadOnly: true })).historySource(ctxOf([govRow("A"), freeRow("B")]));
+
+    expect(spec.adminCanModify).toBe(true);
+  });
+
+  it("panel 문(한 줄 통로): editable true + commentsReadOnly true 이면 참이다", () => {
+    installFetch();
+    const spec = createGovSubsidyPanel(baseConfig({ editable: true, commentsReadOnly: true })).historySource(ctxOf([govRow("A")]));
+
+    expect(spec.adminCanModify).toBe(true);
+  });
+
+  it("panel 문(이력 줄 있음): editable false + commentsReadOnly true 이면 거짓(false)이다 — 두 권한이 다 없다", () => {
+    installFetch();
+    const spec = createGovSubsidyPanel(historyConfig({ editable: false, commentsReadOnly: true })).historySource(ctxOf([govRow("A"), freeRow("B")]));
+
+    expect(spec.adminCanModify).toBe(false);
+  });
+
+  it("panel 문(한 줄 통로): editable false + commentsReadOnly true 이면 거짓(false)이다 — 두 권한이 다 없다", () => {
+    installFetch();
+    const spec = createGovSubsidyPanel(baseConfig({ editable: false, commentsReadOnly: true })).historySource(ctxOf([govRow("A")]));
+
+    expect(spec.adminCanModify).toBe(false);
+  });
+
+  it("empty 문(행 없음 + editable false + commentsReadOnly true): 마지막 막힌 반환이라 adminCanModify 는 undefined 이다", () => {
+    installFetch();
+    const spec = createGovSubsidyPanel(baseConfig({ editable: false, commentsReadOnly: true })).historySource(ctxOf([]));
+
+    expect(spec.writable).toBe(false);
+    expect(spec.adminCanModify).toBeUndefined();
+  });
+
+  it("composer 문(이력 줄 없음 + 계약 만들기 가능): editable false + commentsReadOnly 없음이면 참이다(규칙과 같음)", () => {
+    installFetch();
+    const spec = createGovSubsidyPanel(baseConfig({ editable: false })).historySource(ctxOf([]));
+
+    expect(spec.createsOnFirstWrite).toBe(true); // composer 문임을 확인
+    expect(spec.adminCanModify).toBe(true);
+  });
+
+  it("composer 문(이력 줄 없음 + 계약 만들기 가능): editable true + commentsReadOnly true 이면 참이다(규칙과 같음)", () => {
+    installFetch();
+    const spec = createGovSubsidyPanel(baseConfig({ editable: true, commentsReadOnly: true })).historySource(ctxOf([]));
+
+    expect(spec.createsOnFirstWrite).toBe(true); // composer 문임을 확인
+    expect(spec.adminCanModify).toBe(true);
+  });
+
+  it("loadFailed 문(행을 못 불러옴)에는 adminCanModify 가 undefined 이다", () => {
+    installFetch();
+    const spec = createGovSubsidyPanel(baseConfig()).historySource(ctxOf([], { rowsLoadFailed: true }));
+
+    expect(spec.writable).toBe(false);
+    expect(spec.adminCanModify).toBeUndefined();
+  });
+});
+
 describe("부품 그대로 · hiddenSubTabs", () => {
   it("hiddenSubTabs 없이 그리면 하위 탭 줄에 「히스토리」 가 있고 기존 HistoryPanel 이 그려진다", () => {
     installFetch();
