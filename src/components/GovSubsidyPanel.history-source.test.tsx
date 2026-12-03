@@ -324,3 +324,47 @@ it("17 이력 줄이 있으면(기존 줄에 씀) createsOnFirstWrite 가 참이
   expect(spec.writable).toBe(true);
   expect(spec.createsOnFirstWrite === true).toBe(false);
 });
+
+// NO.847: 통합 히스토리 탭이 관리자 권한을 예전 패널과 같은 규칙(`editable || 댓글 작성 가능`)으로 받도록 adminCanModify 를 싣는다.
+it("18 panel 문(이력 줄 있음) + editable 거짓 + commentsReadOnly 없음이면 adminCanModify 가 참이다(하이브: 값 잠금·댓글 개방)", () => {
+  const spec = createGovSubsidyPanel(makeConfig({ editable: false })).historySource(ctxOf(asRows(govRow("A"))));
+  expect(spec.adminCanModify).toBe(true);
+});
+
+it("19 panel 문 + editable 참 + commentsReadOnly 참이면 adminCanModify 가 참이다(값은 고칠 수 있고 댓글만 막힘)", () => {
+  const spec = createGovSubsidyPanel(makeConfig({ editable: true, commentsReadOnly: true })).historySource(ctxOf(asRows(govRow("A"))));
+  expect(spec.writable).toBe(false);
+  expect(spec.adminCanModify).toBe(true);
+});
+
+it("20 panel 문 + editable 거짓 + commentsReadOnly 참이면 adminCanModify 가 거짓이다(보기 전용 앱)", () => {
+  const spec = createGovSubsidyPanel(makeConfig({ editable: false, commentsReadOnly: true })).historySource(ctxOf(asRows(govRow("A"))));
+  expect(spec.writable).toBe(false);
+  expect(spec.adminCanModify).toBe(false);
+});
+
+it("21 composer 문(이력 줄 없음 + createContract 있음)에서는 값이 규칙과 같이 참이다", () => {
+  const createContract = vi.fn<NonNullable<GovSubsidyPanelConfig["createContract"]>>(async () => "created-policy");
+  // 하이브 꼴: 값 잠금 + 댓글 개방.
+  const commentsOnly = createGovSubsidyPanel(makeConfig({ editable: false, createContract })).historySource(ctxOf(asRows()));
+  expect(commentsOnly.createsOnFirstWrite).toBe(true);
+  expect(commentsOnly.adminCanModify).toBe(true);
+  // 값 편집 가능 + 댓글 막힘 꼴: 값 편집이 참이라 첫 글 입력칸은 열린다.
+  const valuesOnly = createGovSubsidyPanel(makeConfig({ editable: true, commentsReadOnly: true, createContract })).historySource(ctxOf(asRows()));
+  expect(valuesOnly.createsOnFirstWrite).toBe(true);
+  expect(valuesOnly.adminCanModify).toBe(true);
+});
+
+it("22 loadFailed 문(행을 못 불러옴)에는 adminCanModify 를 싣지 않는다", () => {
+  const createContract = vi.fn<NonNullable<GovSubsidyPanelConfig["createContract"]>>(async () => "created-policy");
+  const spec = createGovSubsidyPanel(makeConfig({ createContract })).historySource(ctxOf(asRows(), { rowsLoadFailed: true }));
+  expect(spec.writable).toBe(false);
+  expect(spec.adminCanModify).toBe(undefined);
+});
+
+it("23 막힌 문(이력 줄 없음 + editable 거짓 + commentsReadOnly 참)에는 adminCanModify 를 싣지 않는다", () => {
+  const createContract = vi.fn<NonNullable<GovSubsidyPanelConfig["createContract"]>>(async () => "created-policy");
+  const spec = createGovSubsidyPanel(makeConfig({ editable: false, commentsReadOnly: true, createContract })).historySource(ctxOf(asRows()));
+  expect(spec.writable).toBe(false);
+  expect(spec.adminCanModify).toBe(undefined);
+});

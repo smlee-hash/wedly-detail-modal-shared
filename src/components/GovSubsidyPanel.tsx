@@ -175,6 +175,8 @@ export type GovHistorySourceSpec = {
   buildKakaoReport?: (originalId: string) => Promise<string | null>;
   /** 참이면 계약 줄이 없어 첫 글이 새 계약 줄(계약완료)을 만든다 — 통합 탭은 사람이 직접 고를 때만 기록할 곳으로 쓴다. */
   createsOnFirstWrite?: boolean;
+  /** 참이면 관리자가 남의 글·다른 앱 글도 고치고 지운다 — 예전 패널의 `config.editable || canWriteHistory ? isAdmin : false` 규칙을 그대로 옮김(NO.847 요청 21줄). */
+  adminCanModify?: boolean;
 };
 
 type SubTab = GovSubTab;
@@ -700,6 +702,8 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
 
     const canEditValues = config.editable && (ctx.isAdmin || config.allowNonAdminEdit === true);
     const canWriteHistory = config.commentsReadOnly !== true;
+    // 예전 패널의 `isAdmin={config.editable || canWriteHistory ? isAdmin : false}` 와 같은 식 — isAdmin 과의 곱은 받는 쪽이 한다.
+    const adminCanModify = config.editable || canWriteHistory;
     const rowsLoadFailed = ctx.rowsLoadFailed === true;
     const gate = resolveHistoryGate({ entryId: historyIds[0] ?? "", canEditValues, canWriteHistory, hasCreateContract: Boolean(config.createContract), rowsLoadFailed });
 
@@ -732,6 +736,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
         onSent: onHistorySent ? (text: string) => onHistorySent(primaryId, text) : undefined,
         // 어느 계약 글인지 모르면 ownerOf 가 던진다 — 그대로 거절해 엉뚱한 보고문을 만들지 않는다.
         buildKakaoReport: buildReport ? async (originalId: string) => buildReport(owned.ownerOf(originalId), originalId) : undefined,
+        adminCanModify,
       };
     }
 
@@ -775,6 +780,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
         poll: false,
         // 계약 줄이 이미 있으면 그 줄에 붙일 뿐 새로 만들지 않는다.
         createsOnFirstWrite: !policyEntryId,
+        adminCanModify,
       };
     }
 
