@@ -327,6 +327,34 @@ describe("historySource — 이력 줄이 없을 때", () => {
     expect(createContract).toHaveBeenCalledTimes(1);
     expect(be.writes()).toEqual([{ method: "POST", url: "/comments/p-new", body: { text: "글" } }]);
   });
+
+  it("행 없음 + createContract 있음(첫 글이 계약 줄을 만듦)이면 createsOnFirstWrite 가 참이다", () => {
+    installFetch();
+    const createContract = vi.fn<CreateContract>(async () => "p-new");
+    const spec = createGovSubsidyPanel(baseConfig({ createContract })).historySource(ctxOf([]));
+
+    expect(spec.writable).toBe(true);
+    expect(spec.createsOnFirstWrite).toBe(true);
+    expect(createContract).not.toHaveBeenCalled();
+  });
+
+  it("계약 줄은 있고 filterHistoryRows 가 빈 배열이면(그 줄에 붙임) createsOnFirstWrite 가 거짓이다", () => {
+    installFetch();
+    const createContract = vi.fn<CreateContract>(async () => "p-new");
+    const spec = createGovSubsidyPanel(historyConfig({ createContract, filterHistoryRows: () => [] })).historySource(ctxOf([govRow("A")]));
+
+    expect(spec.writable).toBe(true);
+    expect(spec.createsOnFirstWrite).toBe(false);
+  });
+
+  it("이력 줄이 있으면(기존 줄에 씀) createsOnFirstWrite 가 참이 아니다", () => {
+    installFetch();
+    const createContract = vi.fn<CreateContract>(async () => "p-new");
+    const spec = createGovSubsidyPanel(historyConfig({ createContract })).historySource(ctxOf([govRow("A")]));
+
+    expect(spec.writable).toBe(true);
+    expect(spec.createsOnFirstWrite === true).toBe(false);
+  });
 });
 
 describe("부품 그대로 · hiddenSubTabs", () => {
