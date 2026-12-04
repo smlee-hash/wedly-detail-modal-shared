@@ -49,7 +49,6 @@ import {
 import CustomSelect from "./CustomSelect";
 import DateFormulaEditor from "./DateFormulaEditor";
 import SelectDropdownBody from "./SelectDropdown";
-import MultiPersonEditor from "./MultiPersonEditor";
 import { splitPersonListSafe } from "../lib/person-helpers";
 import { buildCondTargets } from "./cond-targets-helpers";
 import { typeChangeNeedsSave } from "./type-change-save";
@@ -3411,22 +3410,7 @@ function FieldRow({
       </div>
       <div ref={anchorRef} className="text-[15px] sm:text-[13px] text-wedly-t1 min-w-0 relative">
         {editing && isEditable ? (
-          (type === "select" && fieldKey === "담당컨설턴트") ? (
-            dropPos && createPortal(
-              <div className="fixed z-[9999] w-72" style={{ top: dropPos.top, left: dropPos.left }}>
-                <MultiPersonEditor
-                  value={value == null ? "" : String(value)}
-                  userNames={[
-                    ...(options ?? []),
-                    ...splitPersonListSafe(value == null ? "" : String(value)).filter((name) => !(options ?? []).includes(name)),
-                  ]}
-                  onSave={(next) => { onChange(next); setEditing(false); }}
-                  onClose={() => setEditing(false)}
-                />
-              </div>,
-              document.body,
-            )
-          ) : (type === "select") ? (
+          (type === "select") ? (
             <>
               {display}
               {dropPos && createPortal(
