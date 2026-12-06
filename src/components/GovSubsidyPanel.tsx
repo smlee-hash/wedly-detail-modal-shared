@@ -806,11 +806,13 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
               } else {
                 if (!config.createContract) throw new Error("이 앱에서는 새 계약을 만들 수 없습니다.");
                 if (!localCreation) {
-                  const started = Promise.resolve().then(() => config.createContract!(ctx.primaryRow));
-                  localCreation = started.catch((e) => {
-                    if (localCreation === started) localCreation = null;
-                    throw e;
-                  });
+                  const attempt = Promise.resolve()
+                    .then(() => config.createContract!(ctx.primaryRow))
+                    .catch((e) => {
+                      if (localCreation === attempt) localCreation = null;
+                      throw e;
+                    });
+                  localCreation = attempt;
                 }
                 id = await localCreation;
               }

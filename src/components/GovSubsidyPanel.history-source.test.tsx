@@ -512,6 +512,21 @@ describe("historySource — 연락처 전용·미식별 행의 첫 계약 만들
     expect(be.writeTrace()).toEqual(["POST /comments/anon-1", "POST /comments/anon-2"]);
   });
 
+  it("미식별 행에서 createContract 가 1회 실패해도 같은 spec 으로 재시도 저장에 성공한다", async () => {
+    const be = installFetch();
+    const createContract = vi
+      .fn<CreateContract>()
+      .mockRejectedValueOnce(new Error("일시적 오류"))
+      .mockResolvedValueOnce("anon-retry-ok");
+    const spec = createGovSubsidyPanel(baseConfig({ createContract })).historySource(ctxOf([], { primaryRow: { "02상호명": "무명재시도" } }));
+
+    await expect(spec.adapter.create({ text: "첫 시도" })).rejects.toThrow("일시적 오류");
+    await spec.adapter.create({ text: "재시도" });
+
+    expect(createContract).toHaveBeenCalledTimes(2);
+    expect(be.writeTrace()).toEqual(["POST /comments/anon-retry-ok"]);
+  });
+
   it("같은 연락처 전용 업체(하이픈 표기 차이 포함)의 동시 첫 글은 계약 줄을 하나만 만든다", async () => {
     const be = installFetch();
     let resolveCreate!: (id: string) => void;
