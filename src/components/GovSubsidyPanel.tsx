@@ -325,7 +325,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       adapter.api.currentUser().then((u) => setUserName(u?.name ?? "")).catch(() => {});
     }, [adapter]);
 
-    const anchorKey = String(primaryRow["15사업자번호"] ?? primaryRow["04사업자번호"] ?? primaryRow["_id"] ?? "");
+    const anchorKey = contractKeyOf(primaryRow) ?? "";
     useEffect(() => {
       createdIdRef.current = "";
       createPromiseRef.current = null;
@@ -667,19 +667,42 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     );
   }
 
+  const normalizeScopeAnchor = (value: unknown): string => {
+    if (typeof value !== "string" && typeof value !== "number") return "";
+    return String(value).trim().replace(/[\s-]/g, "");
+  };
+  const pickScopeAnchor = (row: Record<string, unknown>, keys: readonly string[]): string => {
+    for (const key of keys) {
+      const normalized = normalizeScopeAnchor(row[key]);
+      if (normalized) return normalized;
+    }
+    return "";
+  };
   // 같은 회사 첫 글이 동시에 가도 계약 줄은 하나만 만들게 묶는다. 통합 탭은 패널처럼 부품 상태(ref)가 없어 공장 안에 둔다.
+  // _id → 사업자번호 → 연락처 순으로 구분하고, 셋 다 비어 있으면 null 로 돌려줘 미식별 행끼리 공유하지 않는다.
   const createdContracts = new Map<string, Promise<string>>();
-  const contractKeyOf = (primaryRow: Record<string, unknown>) =>
-    JSON.stringify([config.ownSource, primaryRow["_id"] ?? null, String(primaryRow["15사업자번호"] ?? primaryRow["04사업자번호"] ?? "")]);
+  const contractKeyOf = (primaryRow: Record<string, unknown>): string | null => {
+    const companyId = primaryRow["_id"];
+    const hasCompanyId = typeof companyId === "string"
+      ? companyId.trim() !== ""
+      : companyId !== undefined && companyId !== null;
+    if (hasCompanyId) return JSON.stringify([config.ownSource, companyId, ""]);
+    const bizno = pickScopeAnchor(primaryRow, ["15사업자번호", "04사업자번호"]);
+    if (bizno) return JSON.stringify([config.ownSource, null, `b:${bizno}`]);
+    const phone = pickScopeAnchor(primaryRow, ["04연락처", "03대표연락처", "연락처"]);
+    if (phone) return JSON.stringify([config.ownSource, null, `p:${phone}`]);
+    return null;
+  };
 
   function createContractOnce(primaryRow: Record<string, unknown>): Promise<string> {
+    if (!config.createContract) return Promise.reject(new Error("이 앱에서는 새 계약을 만들 수 없습니다."));
     const key = contractKeyOf(primaryRow);
+    if (key === null) return config.createContract(primaryRow);
     const pending = createdContracts.get(key);
     if (pending) return pending;
-    if (!config.createContract) return Promise.reject(new Error("이 앱에서는 새 계약을 만들 수 없습니다."));
     // 실패한 기록은 지워 다음 시도가 다시 만들게 한다.
     const made = config.createContract(primaryRow).catch((e) => {
-      createdContracts.delete(key);
+      if (createdContracts.get(key) === made) createdContracts.delete(key);
       throw e;
     });
     createdContracts.set(key, made);
@@ -700,8 +723,8 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
 
     // 앞서 만든 계약 줄이 목록에 보이면 기록을 비운다 — 그 줄이 나중에 사라져도 옛 id 로 쓰지 않게.
     const madeKey = contractKeyOf(ctx.primaryRow);
-    const made = createdContracts.get(madeKey);
-    if (made) {
+    const made = madeKey !== null ? createdContracts.get(madeKey) : undefined;
+    if (madeKey !== null && made) {
       void made.then(
         (id) => {
           if (createdContracts.get(madeKey) === made && policyRows.some((r) => r.entryId === id)) createdContracts.delete(madeKey);
@@ -771,11 +794,29 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
 
     if (gate === "composer") {
       // 이력 줄이 없다 — 첫 글이 계약 줄(없으면 새로 만든 줄)에 쓰인다.
+      let localCreation: Promise<string> | null = null;
       return {
         adapter: {
           fetch: async () => ({ comments: [] }),
           create: async ({ text, category }) => {
-            const id = policyEntryId || (await createContractOnce(ctx.primaryRow));
+            let id = policyEntryId;
+            if (!id) {
+              if (madeKey !== null) {
+                id = await createContractOnce(ctx.primaryRow);
+              } else {
+                if (!config.createContract) throw new Error("이 앱에서는 새 계약을 만들 수 없습니다.");
+                if (!localCreation) {
+                  const attempt = Promise.resolve()
+                    .then(() => config.createContract!(ctx.primaryRow))
+                    .catch((e) => {
+                      if (localCreation === attempt) localCreation = null;
+                      throw e;
+                    });
+                  localCreation = attempt;
+                }
+                id = await localCreation;
+              }
+            }
             // 실패는 commentsJson 이 던지는 그대로 거절한다 — 빈 목록 성공으로 바꾸면 쓴 글이 사라진다.
             const list = await commentsJson(
               await fetch(config.commentsPath(id), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, category }) }),
