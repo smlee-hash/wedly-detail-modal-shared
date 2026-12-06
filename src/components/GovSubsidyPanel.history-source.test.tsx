@@ -477,3 +477,53 @@ describe("부품 그대로 · hiddenSubTabs", () => {
     expect(h.settlement.map((s) => s.storagePrefix)).toEqual(["settlement"]);
   });
 });
+
+describe("historySource — 연락처 전용·미식별 행의 첫 계약 만들기 분리(NO.847 리뷰 P1)", () => {
+  it("_id·사업자번호가 없는 연락처 전용 업체 A·B 는 각각 자기 계약 줄을 만든다", async () => {
+    const be = installFetch();
+    const createContract = vi
+      .fn<CreateContract>()
+      .mockResolvedValueOnce("local-A")
+      .mockResolvedValueOnce("local-B");
+    const Panel = createGovSubsidyPanel(baseConfig({ createContract }));
+
+    const rowA = { "02상호명": "A업체", "15사업자번호": "", "04연락처": "010-1111-1111" };
+    const rowB = { "02상호명": "B업체", "15사업자번호": "", "04연락처": "010-2222-2222" };
+
+    await Panel.historySource(ctxOf([], { primaryRow: rowA })).adapter.create({ text: "A 첫 메모" });
+    await Panel.historySource(ctxOf([], { primaryRow: rowB })).adapter.create({ text: "B 첫 메모" });
+
+    expect(createContract).toHaveBeenCalledTimes(2);
+    expect(be.writeTrace()).toEqual(["POST /comments/local-A", "POST /comments/local-B"]);
+  });
+
+  it("_id·사업자번호·연락처가 모두 비어 있는 두 행은 전역 계약 생성 기록을 공유하지 않는다", async () => {
+    const be = installFetch();
+    const createContract = vi
+      .fn<CreateContract>()
+      .mockResolvedValueOnce("anon-1")
+      .mockResolvedValueOnce("anon-2");
+    const Panel = createGovSubsidyPanel(baseConfig({ createContract }));
+
+    await Panel.historySource(ctxOf([], { primaryRow: { "02상호명": "무명A" } })).adapter.create({ text: "메모1" });
+    await Panel.historySource(ctxOf([], { primaryRow: { "02상호명": "무명B" } })).adapter.create({ text: "메모2" });
+
+    expect(createContract).toHaveBeenCalledTimes(2);
+    expect(be.writeTrace()).toEqual(["POST /comments/anon-1", "POST /comments/anon-2"]);
+  });
+
+  it("같은 연락처 전용 업체(하이픈 표기 차이 포함)의 동시 첫 글은 계약 줄을 하나만 만든다", async () => {
+    const be = installFetch();
+    let resolveCreate!: (id: string) => void;
+    const createContract = vi.fn<CreateContract>(() => new Promise<string>((r) => { resolveCreate = r; }));
+    const Panel = createGovSubsidyPanel(baseConfig({ createContract }));
+
+    const p1 = Panel.historySource(ctxOf([], { primaryRow: { "04연락처": "010-3333-4444" } })).adapter.create({ text: "하나" });
+    const p2 = Panel.historySource(ctxOf([], { primaryRow: { "03대표연락처": "01033334444" } })).adapter.create({ text: "둘" });
+    resolveCreate("shared-phone-row");
+    await Promise.all([p1, p2]);
+
+    expect(createContract).toHaveBeenCalledTimes(1);
+    expect(be.writeTrace()).toEqual(["POST /comments/shared-phone-row", "POST /comments/shared-phone-row"]);
+  });
+});
