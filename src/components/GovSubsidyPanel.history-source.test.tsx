@@ -413,6 +413,21 @@ it("25 _id·사업자번호·연락처가 모두 비어 있는 두 행은 전역
   ]);
 });
 
+it("25b 미식별 행에서 createContract 가 1회 실패해도 같은 spec 으로 재시도 저장에 성공한다", async () => {
+  const fetcher = makeFetcher();
+  vi.stubGlobal("fetch", fetcher);
+  const createContract = vi.fn<NonNullable<GovSubsidyPanelConfig["createContract"]>>()
+    .mockRejectedValueOnce(new Error("일시적 오류"))
+    .mockResolvedValueOnce("anon-retry-ok");
+  const spec = createGovSubsidyPanel(makeConfig({ createContract })).historySource(ctxOf(asRows(), { primaryRow: { "02상호명": "무명재시도" } }));
+
+  await expect(spec.adapter.create({ text: "첫 시도" })).rejects.toThrow("일시적 오류");
+  await spec.adapter.create({ text: "재시도" });
+
+  expect(createContract).toHaveBeenCalledTimes(2);
+  expect(writesOf(fetcher)).toEqual([{ method: "POST", url: "/comments/anon-retry-ok", body: { text: "재시도" } }]);
+});
+
 it("26 같은 연락처 전용 업체(하이픈 표기 차이 포함)의 동시 첫 글은 계약 줄을 하나만 만든다", async () => {
   const fetcher = makeFetcher();
   vi.stubGlobal("fetch", fetcher);

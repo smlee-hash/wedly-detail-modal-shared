@@ -125,4 +125,14 @@ describe("조회 기준(연락처·사업자번호)이 바뀌어도 같은 회�
     await act(async () => { t.captured.meetings!.onSave('[{"id":"b"}]'); });
     expect(t.create).toHaveBeenCalledTimes(2);
   });
+
+  it("같은 마운트에서 미식별→식별→미식별 행으로 바뀌면 이전 미식별 범위를 재사용하지 않는다", async () => {
+    const t = setup();
+    await t.draw("meetings", { "02상호명": "무명A" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"a"}]'); });
+    await t.draw("meetings", { _id: "identified-x", "02상호명": "식별X" });
+    await t.draw("meetings", { "02상호명": "무명B" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"b"}]'); });
+    expect(t.create).toHaveBeenCalledTimes(2);
+  });
 });

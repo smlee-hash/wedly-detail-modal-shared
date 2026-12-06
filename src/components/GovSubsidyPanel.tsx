@@ -781,11 +781,13 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
         if (sharedPanelScope !== null) return claimContractOwner(sharedPanelScope, ctx.primaryRow);
         if (!config.createContract) throw new Error("이 앱에서는 새 계약을 만들 수 없습니다.");
         if (!localCreation) {
-          const started = Promise.resolve().then(() => config.createContract!(ctx.primaryRow));
-          localCreation = started.catch((e) => {
-            if (localCreation === started) localCreation = null;
-            throw e;
-          });
+          const attempt = Promise.resolve()
+            .then(() => config.createContract!(ctx.primaryRow))
+            .catch((e) => {
+              if (localCreation === attempt) localCreation = null;
+              throw e;
+            });
+          localCreation = attempt;
         }
         return { id: await localCreation, release: () => {} };
       };
@@ -889,18 +891,24 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     // _id 가 아직 없는 행만 예전처럼 사업자번호로 구분한다.
     const sharedPanelScope = resolveSharedPanelScope(primaryRow);
     const anonScopeRef = useRef<string | null>(null);
-    if (sharedPanelScope === null && anonScopeRef.current === null) {
-      anonymousScopeSeq += 1;
-      anonScopeRef.current = JSON.stringify([config.ownSource, "__unscoped__", anonymousScopeSeq]);
+    if (sharedPanelScope === null) {
+      if (anonScopeRef.current === null) {
+        anonymousScopeSeq += 1;
+        anonScopeRef.current = JSON.stringify([config.ownSource, "__unscoped__", anonymousScopeSeq]);
+      }
+    } else if (anonScopeRef.current !== null) {
+      anonScopeRef.current = null;
     }
-    const panelScope = sharedPanelScope ?? anonScopeRef.current!;
-    useEffect(() => () => {
-      const anon = anonScopeRef.current;
-      if (!anon) return;
-      const c = contractCreations.get(anon);
-      if (c && c.users === 0) contractCreations.delete(anon);
-      else if (c) retiredAnonScopes.add(anon);
-    }, []);
+    const activeAnonScope = sharedPanelScope === null ? anonScopeRef.current : null;
+    const panelScope = sharedPanelScope ?? activeAnonScope!;
+    useEffect(() => {
+      if (!activeAnonScope) return;
+      return () => {
+        const c = contractCreations.get(activeAnonScope);
+        if (c && c.users === 0) contractCreations.delete(activeAnonScope);
+        else if (c) retiredAnonScopes.add(activeAnonScope);
+      };
+    }, [activeAnonScope]);
 
     const idx = policyRows.length ? Math.min(sel, policyRows.length - 1) : -1;
     const entry = idx >= 0 ? policyRows[idx] : null;
