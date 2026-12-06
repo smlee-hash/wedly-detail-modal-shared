@@ -116,4 +116,13 @@ describe("조회 기준(연락처·사업자번호)이 바뀌어도 같은 회�
     await act(async () => { t.captured.meetings!.onSave('[{"id":"b"}]'); });
     expect(t.create).toHaveBeenCalledTimes(2);
   });
+
+  it("_id·사업자번호가 없는 연락처 전용 행끼리는 연락처로 구분해 계약을 따로 만든다", async () => {
+    const t = setup();
+    await t.draw("meetings", { "02상호명": "A업체", "15사업자번호": "", "04연락처": "010-1111-1111" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"a"}]'); });
+    await t.draw("meetings", { "02상호명": "B업체", "15사업자번호": "", "04연락처": "010-2222-2222" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"b"}]'); });
+    expect(t.create).toHaveBeenCalledTimes(2);
+  });
 });

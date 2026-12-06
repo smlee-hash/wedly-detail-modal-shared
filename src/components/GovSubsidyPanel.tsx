@@ -544,6 +544,33 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
   // 첫 계약 줄을 만드는 요청도 같은 논리 패널(panelScope)의 마운트·컨테이너·히스토리 사이에 하나로 공유한다.
   // 진행 중인 요청과 끝난 새 줄 id 를 함께 둔다. 닫힘(unmount)만으로는 비우지 않는다 —
   // rows 가 그 새 줄을 보여 주고 이어서 쓰는 요청도 없을 때에만 정확히 그 항목만 비운다.
+  const normalizeScopeAnchor = (value: unknown): string => {
+    if (typeof value !== "string" && typeof value !== "number") return "";
+    return String(value).trim().replace(/[\s-]/g, "");
+  };
+  const pickScopeAnchor = (row: Record<string, unknown>, keys: readonly string[]): string => {
+    for (const key of keys) {
+      const normalized = normalizeScopeAnchor(row[key]);
+      if (normalized) return normalized;
+    }
+    return "";
+  };
+  // 회사 행의 _id 가 있으면 그것만으로 구분한다(등록 중 사업자번호·연락처가 바뀌어도 같은 회사 유지).
+  // _id 가 없으면 사업자번호, 그것도 없으면 연락처로 구분한다. 셋 다 비어 있으면 null(전역 맵 공유 금지).
+  const resolveSharedPanelScope = (primaryRow: Record<string, unknown>): string | null => {
+    const companyId = primaryRow["_id"];
+    const hasCompanyId = typeof companyId === "string"
+      ? companyId.trim() !== ""
+      : companyId !== undefined && companyId !== null;
+    if (hasCompanyId) return JSON.stringify([config.ownSource, companyId, ""]);
+    const bizno = pickScopeAnchor(primaryRow, ["15사업자번호", "04사업자번호"]);
+    if (bizno) return JSON.stringify([config.ownSource, null, `b:${bizno}`]);
+    const phone = pickScopeAnchor(primaryRow, ["04연락처", "03대표연락처", "연락처"]);
+    if (phone) return JSON.stringify([config.ownSource, null, `p:${phone}`]);
+    return null;
+  };
+  let anonymousScopeSeq = 0;
+  const retiredAnonScopes = new Set<string>();
   const contractCreations = new Map<string, ContractCreation>();
   const creationListeners = new Set<(panelScope: string) => void>();
   // 방금 만든 첫 계약 줄에 처음 쓰는 금액은, 그 줄이 같은 논리 패널의 현재 rows 에 실제로 나타나 수수료 표시를 읽을 수 있을 때까지 보내지 않는다.
@@ -663,6 +690,10 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       if (released) return;
       released = true;
       creation.users -= 1;
+      if (creation.users === 0 && retiredAnonScopes.has(panelScope)) {
+        retiredAnonScopes.delete(panelScope);
+        if (contractCreations.get(panelScope) === creation) contractCreations.delete(panelScope);
+      }
       for (const listener of creationListeners) listener(panelScope);
     };
     try {
@@ -690,15 +721,10 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     const historyRows = config.filterHistoryRows?.(all) ?? policyRows;
     const historyIds = historyRows.map((r) => r.entryId);
     const policyEntryId = policyRows[0]?.entryId ?? "";
-    // 아래 네 줄은 패널 안의 companyId~panelScope 와 같은 식이다 — 같은 회사는 같은 panelScope 로 첫 줄 만들기를 나눠 쓴다.
-    const companyId = ctx.primaryRow["_id"];
-    const hasCompanyId = companyId !== undefined && companyId !== null && companyId !== "";
-    const anchorKey = hasCompanyId
-      ? ""
-      : String(ctx.primaryRow["15사업자번호"] ?? ctx.primaryRow["04사업자번호"] ?? "");
-    const panelScope = JSON.stringify([config.ownSource, companyId ?? null, anchorKey]);
+    // 패널과 같은 식별 규칙으로 회사를 구분한다 — 연락처 전용(p:) 업체도 연락처로 분리되고, 미식별 행(null)은 전역 맵을 공유하지 않는다.
+    const sharedPanelScope = resolveSharedPanelScope(ctx.primaryRow);
     // 만든 줄이 이미 보이면 첫 줄 만들기 기록을 비운다(패널의 효과와 같다).
-    retireObservedCreation(panelScope, policyRows.map((r) => r.entryId));
+    if (sharedPanelScope !== null) retireObservedCreation(sharedPanelScope, policyRows.map((r) => r.entryId));
 
     const canEditValues = config.editable && (ctx.isAdmin || config.allowNonAdminEdit === true);
     const canWriteHistory = config.commentsReadOnly !== true;
@@ -748,10 +774,20 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
 
     if (gate === "composer") {
       // 이력 줄이 없다 — 첫 글을 쓸 때 계약 줄을 고르거나 만든다. 보조칸·저장 뒤 처리·카톡 보고문은 지금 패널의 첫 글 입력칸에도 없다.
+      let localCreation: Promise<string> | null = null;
       const acquireOwner = async (): Promise<{ id: string; release: () => void }> => {
         if (policyEntryId) return { id: policyEntryId, release: () => {} };
         if (resolveContractLock({ rowsLoadFailed, policyRowCount: policyRows.length })) throw new ContractLockedError();
-        return claimContractOwner(panelScope, ctx.primaryRow);
+        if (sharedPanelScope !== null) return claimContractOwner(sharedPanelScope, ctx.primaryRow);
+        if (!config.createContract) throw new Error("이 앱에서는 새 계약을 만들 수 없습니다.");
+        if (!localCreation) {
+          const started = Promise.resolve().then(() => config.createContract!(ctx.primaryRow));
+          localCreation = started.catch((e) => {
+            if (localCreation === started) localCreation = null;
+            throw e;
+          });
+        }
+        return { id: await localCreation, release: () => {} };
       };
       const noEntry = async (): Promise<UnifiedComment[]> => { throw new Error("아직 남겨진 히스토리가 없습니다."); };
       return {
@@ -851,12 +887,20 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     // 회사 행의 _id 가 있으면 그것만으로 회사를 구분한다. 새 업체를 등록하는 중에 연락처·사업자번호(조회 기준)가
     // 바뀌어도 패널 범위가 갈라지지 않아, 만드는 중이거나 방금 만든 계약 줄을 잃지 않고 이어 쓴다(10/15 계약 2 중복 생성).
     // _id 가 아직 없는 행만 예전처럼 사업자번호로 구분한다.
-    const companyId = primaryRow["_id"];
-    const hasCompanyId = companyId !== undefined && companyId !== null && companyId !== "";
-    const anchorKey = hasCompanyId
-      ? ""
-      : String(primaryRow["15사업자번호"] ?? primaryRow["04사업자번호"] ?? "");
-    const panelScope = JSON.stringify([config.ownSource, companyId ?? null, anchorKey]);
+    const sharedPanelScope = resolveSharedPanelScope(primaryRow);
+    const anonScopeRef = useRef<string | null>(null);
+    if (sharedPanelScope === null && anonScopeRef.current === null) {
+      anonymousScopeSeq += 1;
+      anonScopeRef.current = JSON.stringify([config.ownSource, "__unscoped__", anonymousScopeSeq]);
+    }
+    const panelScope = sharedPanelScope ?? anonScopeRef.current!;
+    useEffect(() => () => {
+      const anon = anonScopeRef.current;
+      if (!anon) return;
+      const c = contractCreations.get(anon);
+      if (c && c.users === 0) contractCreations.delete(anon);
+      else if (c) retiredAnonScopes.add(anon);
+    }, []);
 
     const idx = policyRows.length ? Math.min(sel, policyRows.length - 1) : -1;
     const entry = idx >= 0 ? policyRows[idx] : null;

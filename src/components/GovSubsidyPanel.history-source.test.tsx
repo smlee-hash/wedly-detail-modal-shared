@@ -368,3 +368,68 @@ it("23 막힌 문(이력 줄 없음 + editable 거짓 + commentsReadOnly 참)에
   expect(spec.writable).toBe(false);
   expect(spec.adminCanModify).toBe(undefined);
 });
+
+// NO.847 리뷰 P1([치명:자료]): _id·사업자번호가 없는 연락처 전용(p:) 업체끼리 panelScope 가 충돌해 타 업체 계약 줄에 메모가 섞이던 결함 회귀 시험.
+it("24 _id·사업자번호 없는 연락처 전용 업체 A·B 는 각각 자기 계약 줄을 만들고 기록이 섞이지 않는다", async () => {
+  const fetcher = makeFetcher();
+  vi.stubGlobal("fetch", fetcher);
+  const createContract = vi.fn<NonNullable<GovSubsidyPanelConfig["createContract"]>>()
+    .mockResolvedValueOnce("local-A")
+    .mockResolvedValueOnce("local-B");
+  const Panel = createGovSubsidyPanel(makeConfig({ createContract }));
+
+  const rowA = { "02상호명": "A업체", "15사업자번호": "", "04연락처": "010-1111-1111" };
+  const rowB = { "02상호명": "B업체", "15사업자번호": "", "04연락처": "010-2222-2222" };
+
+  // 업체 A 첫 글 저장 후 목록 재조회(retireObservedCreation) 전에 모달을 닫은 상황.
+  await Panel.historySource(ctxOf(asRows(), { primaryRow: rowA })).adapter.create({ text: "A 첫 메모" });
+  // 이어서 다른 연락처 전용 업체 B 에 첫 글을 쓴다 — A 의 local-A 를 재사용하면 치명적 혼입.
+  await Panel.historySource(ctxOf(asRows(), { primaryRow: rowB })).adapter.create({ text: "B 첫 메모" });
+
+  expect(createContract).toHaveBeenCalledTimes(2);
+  expect(createContract.mock.calls[0]?.[0]).toEqual(rowA);
+  expect(createContract.mock.calls[1]?.[0]).toEqual(rowB);
+  expect(writesOf(fetcher)).toEqual([
+    { method: "POST", url: "/comments/local-A", body: { text: "A 첫 메모" } },
+    { method: "POST", url: "/comments/local-B", body: { text: "B 첫 메모" } },
+  ]);
+});
+
+it("25 _id·사업자번호·연락처가 모두 비어 있는 두 행은 전역 계약 생성 기록을 공유하지 않는다", async () => {
+  const fetcher = makeFetcher();
+  vi.stubGlobal("fetch", fetcher);
+  const createContract = vi.fn<NonNullable<GovSubsidyPanelConfig["createContract"]>>()
+    .mockResolvedValueOnce("anon-1")
+    .mockResolvedValueOnce("anon-2");
+  const Panel = createGovSubsidyPanel(makeConfig({ createContract }));
+
+  await Panel.historySource(ctxOf(asRows(), { primaryRow: { "02상호명": "무명A" } })).adapter.create({ text: "메모1" });
+  await Panel.historySource(ctxOf(asRows(), { primaryRow: { "02상호명": "무명B" } })).adapter.create({ text: "메모2" });
+
+  expect(createContract).toHaveBeenCalledTimes(2);
+  expect(writesOf(fetcher)).toEqual([
+    { method: "POST", url: "/comments/anon-1", body: { text: "메모1" } },
+    { method: "POST", url: "/comments/anon-2", body: { text: "메모2" } },
+  ]);
+});
+
+it("26 같은 연락처 전용 업체(하이픈 표기 차이 포함)의 동시 첫 글은 계약 줄을 하나만 만든다", async () => {
+  const fetcher = makeFetcher();
+  vi.stubGlobal("fetch", fetcher);
+  let resolveCreate!: (id: string) => void;
+  const createContract = vi.fn<NonNullable<GovSubsidyPanelConfig["createContract"]>>(
+    () => new Promise<string>((r) => { resolveCreate = r; }),
+  );
+  const Panel = createGovSubsidyPanel(makeConfig({ createContract }));
+
+  const p1 = Panel.historySource(ctxOf(asRows(), { primaryRow: { "04연락처": "010-3333-4444" } })).adapter.create({ text: "하나" });
+  const p2 = Panel.historySource(ctxOf(asRows(), { primaryRow: { "03대표연락처": "01033334444" } })).adapter.create({ text: "둘" });
+  resolveCreate("shared-phone-row");
+  await Promise.all([p1, p2]);
+
+  expect(createContract).toHaveBeenCalledTimes(1);
+  expect(writesOf(fetcher)).toEqual([
+    { method: "POST", url: "/comments/shared-phone-row", body: { text: "하나" } },
+    { method: "POST", url: "/comments/shared-phone-row", body: { text: "둘" } },
+  ]);
+});
