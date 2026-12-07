@@ -216,6 +216,8 @@ type ContractCreation = {
   createdId: string | null;
   /** 이 결과를 기다리거나 이어서 쓰는 중인 요청 수. 0이 되고 rows 가 새 줄을 보여 준 뒤에만 비운다. */
   users: number;
+  /** 지금 이 요청이 놓인 범위 키. 식별자 없는 행이 식별자를 얻으면 익명 범위에서 공유 범위로 옮겨 가므로 바뀔 수 있다. */
+  scope: string;
 };
 type PolicyRow = SectionPanelProps["rows"][number] & { feeView?: FeePublicViewV1 };
 /** 지금 마운트된 패널이 현재 보고 있는 것 — 전역에 rows 를 쌓지 않고, 마운트마다 최신 값을 읽는 접근자로만 둔다. */
@@ -569,6 +571,18 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     if (phone) return JSON.stringify([config.ownSource, null, `p:${phone}`]);
     return null;
   };
+  // 식별자가 하나도 없던 행이 식별자를 얻을 때 「같은 행인지」는 눈에 보이는 이름(상호명·대표자명)으로만 가린다.
+  const UNSCOPED_LABEL_KEYS: ReadonlyArray<readonly string[]> = [["02상호명", "01업체명"], ["02대표자명"]];
+  const unscopedRowLabels = (row: Record<string, unknown>): string[] => UNSCOPED_LABEL_KEYS.map((keys) => pickScopeAnchor(row, keys));
+  /**
+   * 식별자 없던 행과 식별자를 얻은 행이 같은 행이라는 근거가 있는지 본다 — 만들던 계약을 새 범위로 옮길 때만 쓴다.
+   * 양쪽에 값이 있는 이름 칸이 하나 이상이고 그 칸이 모두 똑같아야 같은 행이다. 비교할 이름이 없거나 하나라도 다르면 옮기지 않는다 —
+   * 다른 업체의 계약 줄에 이어 쓰는 것(자료 섞임)보다 계약을 한 번 더 만드는 편(예전 동작)이 덜 위험하다.
+   */
+  const isSameUnscopedRow = (before: readonly string[], after: readonly string[]): boolean => {
+    const comparable = before.map((label, index) => [label, after[index] ?? ""] as const).filter(([a, b]) => a !== "" && b !== "");
+    return comparable.length > 0 && comparable.every(([a, b]) => a === b);
+  };
   let anonymousScopeSeq = 0;
   const retiredAnonScopes = new Set<string>();
   const contractCreations = new Map<string, ContractCreation>();
@@ -666,7 +680,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     } catch (e) {
       started = Promise.reject(e);
     }
-    const creation: ContractCreation = { promise: started, createdId: null, users: 0 };
+    const creation: ContractCreation = { promise: started, createdId: null, users: 0, scope: panelScope };
     creation.promise = started.then(
       (id) => {
         creation.createdId = id;
@@ -674,7 +688,8 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       },
       (e) => {
         // 실패한 그 시도만 비운다 — 다음 저장이 다시 만들어 볼 수 있게. 이미 다른 시도가 자리했다면 건드리지 않는다.
-        if (contractCreations.get(panelScope) === creation) contractCreations.delete(panelScope);
+        // 그 사이 다른 범위로 옮겨 갔을 수 있어, 처음 범위가 아니라 지금 놓인 범위로 찾는다.
+        if (contractCreations.get(creation.scope) === creation) contractCreations.delete(creation.scope);
         throw e;
       },
     );
@@ -690,11 +705,13 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       if (released) return;
       released = true;
       creation.users -= 1;
-      if (creation.users === 0 && retiredAnonScopes.has(panelScope)) {
-        retiredAnonScopes.delete(panelScope);
-        if (contractCreations.get(panelScope) === creation) contractCreations.delete(panelScope);
+      // 이어 쓰는 사이 공유 범위로 옮겨 갔을 수 있다 — 받을 때의 범위가 아니라 지금 놓인 범위로 비우고 알린다.
+      const scope = creation.scope;
+      if (creation.users === 0 && retiredAnonScopes.has(scope)) {
+        retiredAnonScopes.delete(scope);
+        if (contractCreations.get(scope) === creation) contractCreations.delete(scope);
       }
-      for (const listener of creationListeners) listener(panelScope);
+      for (const listener of creationListeners) listener(scope);
     };
     try {
       return { id: await creation.promise, release };
@@ -702,6 +719,18 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       release();
       throw e;
     }
+  };
+  /**
+   * 식별자가 없던 행이 식별자를 얻어 공유 범위로 옮겨 갈 때, 익명 범위에서 만들던(또는 만들었지만 목록에 아직 안 보이는) 첫 계약 줄을 새 범위로 옮긴다.
+   * 옮기지 않으면 다음 저장이 새 범위에서 계약을 한 번 더 만든다. 새 범위에 이미 다른 요청이 있으면 그쪽을 두고 건드리지 않는다.
+   */
+  const adoptAnonCreation = (anonScope: string, sharedScope: string) => {
+    const creation = contractCreations.get(anonScope);
+    if (!creation || contractCreations.has(sharedScope)) return;
+    contractCreations.delete(anonScope);
+    retiredAnonScopes.delete(anonScope);
+    creation.scope = sharedScope;
+    contractCreations.set(sharedScope, creation);
   };
   // 정확히 만들어진 그 줄이 rows 에 보이고 이어서 쓰는 요청이 없을 때만 그 항목을 비운다. 다른 줄이 보인다고 비우지 않는다.
   const retireObservedCreation = (panelScope: string, observedEntryIds: readonly string[]) => {
@@ -891,19 +920,34 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     // _id 가 아직 없는 행만 예전처럼 사업자번호로 구분한다.
     const sharedPanelScope = resolveSharedPanelScope(primaryRow);
     const anonScopeRef = useRef<string | null>(null);
+    // 식별자 없는 행의 마지막 이름 칸 — 그 행이 식별자를 얻을 때 같은 행인지 가리는 데 쓴다. 이름이 잠깐 지워져도 칸마다 앞 값을 남긴다.
+    // 익명 범위를 놓는 효과 정리에서 비운다(그리는 중에 비우면 같은 커밋 전에 다시 그릴 때 판정이 달라진다).
+    const anonLabelsRef = useRef<string[]>([]);
     if (sharedPanelScope === null) {
       if (anonScopeRef.current === null) {
         anonymousScopeSeq += 1;
         anonScopeRef.current = JSON.stringify([config.ownSource, "__unscoped__", anonymousScopeSeq]);
       }
+      anonLabelsRef.current = unscopedRowLabels(primaryRow).map((label, index) => label || anonLabelsRef.current[index] || "");
     } else if (anonScopeRef.current !== null) {
       anonScopeRef.current = null;
     }
     const activeAnonScope = sharedPanelScope === null ? anonScopeRef.current : null;
     const panelScope = sharedPanelScope ?? activeAnonScope!;
+    // 익명 범위를 놓을 때 옮겨 갈 공유 범위 — 같은 행(이름이 같음)이 식별자를 얻은 것이면 값이 있고,
+    // 다른 행으로 바뀌었거나 이름으로 같은 행인지 알 수 없거나 닫히는 것이면 null.
+    const adoptTargetRef = useRef<string | null>(null);
+    adoptTargetRef.current = sharedPanelScope !== null && anonLabelsRef.current.length > 0
+      && isSameUnscopedRow(anonLabelsRef.current, unscopedRowLabels(primaryRow))
+      ? sharedPanelScope
+      : null;
     useEffect(() => {
       if (!activeAnonScope) return;
       return () => {
+        // 같은 행이 식별자를 얻은 것이면 만들던 계약을 새 범위로 이어 간다. 다른 행으로 바뀐 것이면 이어 가지 않는다.
+        const adoptTarget = adoptTargetRef.current;
+        anonLabelsRef.current = [];
+        if (adoptTarget !== null) adoptAnonCreation(activeAnonScope, adoptTarget);
         const c = contractCreations.get(activeAnonScope);
         if (c && c.users === 0) contractCreations.delete(activeAnonScope);
         else if (c) retiredAnonScopes.add(activeAnonScope);
