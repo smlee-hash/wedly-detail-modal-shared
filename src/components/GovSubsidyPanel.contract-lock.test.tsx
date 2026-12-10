@@ -15,6 +15,7 @@ const DROPPED = "계약 정보를 불러오지 못해 방금 입력한 값은 �
 const fields = [
   { key: "계약금", label: "계약금", type: "number" },
   { key: "담당컨설턴트", label: "담당자", type: "text" },
+  { key: "계약일", label: "계약일", type: "date" },
 ];
 
 let root: Root, host: HTMLDivElement;
@@ -45,7 +46,7 @@ function setup(over: Partial<GovSubsidyPanelConfig> = {}) {
   const captured: Captured = { meetings: null };
   const MeetingsTab = (props: { onSave: (json: string) => void }) => {
     captured.meetings = props;
-    return <div data-testid="meetings-tab">미팅 부품</div>;
+    return <div data-testid="meetings-tab">미팅 부품<textarea aria-label="미팅 내용" /></div>;
   };
   const Panel = createGovSubsidyPanel({
     editable: true, allowStructureEdit: false, allowNonAdminEdit: true, ownSource: "illua",
@@ -179,5 +180,65 @@ describe("입력하던 중에 목록 받기가 끊기면", () => {
     expect(t.create).toHaveBeenCalledTimes(1);
     expect(t.save).toHaveBeenCalledTimes(1);
     expect(t.save.mock.calls[0].slice(0, 2)).toEqual(["created-one", "_meetings"]);
+  });
+
+  it("미팅 카드에 쓰다가 칸을 떠난 뒤 잠겨도 쓰던 내용이 저장되지 않았다고 한 번 안내한다 — 미팅은 저장 단추로 저장한다", async () => {
+    const t = setup();
+    await t.draw("meetings", { failed: false });
+    const memo = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="미팅 내용"]')!;
+    await act(async () => { memo.value = "쓰던 미팅"; memo.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => { memo.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
+    await t.draw("meetings", { failed: true });
+    expect(t.create).not.toHaveBeenCalled();
+    expect(t.save).not.toHaveBeenCalled();
+    expect(host.textContent!.split(DROPPED).length - 1).toBe(1);
+  });
+
+  it("미팅을 저장 단추로 저장한 뒤에 잠기면 안내를 띄우지 않는다", async () => {
+    const t = setup();
+    await t.draw("meetings", { failed: false });
+    const memo = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="미팅 내용"]')!;
+    await act(async () => { memo.value = "쓴 미팅"; memo.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => { memo.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"m1"}]'); });
+    expect(t.save).toHaveBeenCalledTimes(1);
+    await t.draw("meetings", { failed: true });
+    expect(host.textContent).not.toContain(DROPPED);
+  });
+
+  it("미팅 카드에 쓰다가 다른 탭으로 옮긴 뒤 잠기면 안내를 띄우지 않는다", async () => {
+    const t = setup();
+    await t.draw("meetings", { failed: false });
+    const memo = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="미팅 내용"]')!;
+    await act(async () => { memo.value = "쓰던 미팅"; memo.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => { memo.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
+    await t.draw("contract", { failed: false });
+    await t.draw("contract", { failed: true });
+    expect(host.textContent).toContain(TITLE);
+    expect(host.textContent).not.toContain(DROPPED);
+  });
+
+  // [반복 → 막는 장치] 날짜 칸은 Enter 로 바로 저장하고 칸을 닫아 칸 떠남(blur)이 오지 않는다.
+  // 저장이 시작되면 치는 중이 아니므로, 곧이은 목록 받기가 끊겨도 「저장하지 않았습니다」를 띄우면 안 된다.
+  it("날짜 칸을 Enter 로 저장해 칸이 닫힌 뒤 목록 받기가 끊기면 「저장하지 않았습니다」를 띄우지 않는다", async () => {
+    const t = setup();
+    await t.draw("contract", { failed: false });
+    const field = host.querySelector(`[title="계약일"]`)!.parentElement!;
+    await act(async () => field.querySelector<HTMLElement>(".cursor-pointer")!.click());
+    const input = field.querySelector<HTMLInputElement>('input[type="date"]')!;
+    expect(input?.type).toBe("date");
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => { setter.call(input, "2026-12-11"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    // 실제로 저장됐고 칸은 닫혔다(칸 떠남 없이).
+    expect(t.save).toHaveBeenCalled();
+    expect(String(t.save.mock.calls.at(-1)?.[2])).toContain("2026-12-11");
+    expect(field.querySelector('input[type="date"]')).toBeNull();
+    await t.draw("contract", { failed: true });
+    expect(host.textContent).toContain(TITLE);
+    expect(host.textContent).not.toContain(DROPPED);
   });
 });

@@ -59,7 +59,7 @@ import { buildCondTargets } from "./cond-targets-helpers";
 import { typeChangeNeedsSave } from "./type-change-save";
 import { applyFeeInputEdit, feeFieldHint, feeMismatchDiff, feeMismatchMessage, isFeeInputCard, isFeeInputKey, isFeeManual } from "./fee-input-rules";
 import { appendFieldOption, setFieldOptionColorDef } from "./field-option-append";
-import { splitHiddenFields, mergeHiddenFields } from "./hidden-fields-merge";
+import { splitHiddenFields, mergeHiddenFields, conflictsWithHiddenField } from "./hidden-fields-merge";
 import { FeeBasisNote, feeBasisNoteOf, type FeeBasisNoteResult } from "./fee-basis-display";
 import { splitVatLabel } from "./vat-label";
 import {
@@ -92,6 +92,14 @@ type SummaryValue = number | FormulaBlock | FeeUnresolved;
 
 // 아직 불러온 저장본이 없을 때의 빈 기록 — 바꾸지 않고 통째로 갈아끼우기만 한다.
 const NO_TIER_SHAPES: TierPersistedShapes = new Map();
+
+// Hive 전용 — WEDLY 자체 매출 컬럼은 파트너인 Hive 화면에 노출하지 않음
+const REVENUE_KEYS_TO_HIDE = ["매출VAT포함", "매출VAT제외"];
+const isHiddenRevenueField = (f: FieldDef) =>
+  REVENUE_KEYS_TO_HIDE.includes(f.key) ||
+  /WEDLY\s*매출/i.test(f.label) ||
+  /매출.*VAT/.test(f.label);
+const HIDDEN_LABEL_ERROR = "이 이름은 쓸 수 없습니다. 화면에 보이지 않는 WEDLY 매출 칸과 겹칩니다. 다른 이름을 입력해 주세요.";
 
 // 조건 편집 초안 타입 — 규칙별 조건 절 목록(clauses) + 묶음(combine) + 식.
 type DraftClause = { leftKey: string; right: ConditionCompare; op: ConditionOp };
@@ -617,13 +625,6 @@ export default function SettlementInfoTab({
     );
   }, [fields]);
 
-  // Hive 전용 — WEDLY 자체 매출 컬럼은 파트너인 Hive 화면에 노출하지 않음
-  const REVENUE_KEYS_TO_HIDE = ["매출VAT포함", "매출VAT제외"];
-  const isHiddenRevenueField = (f: FieldDef) =>
-    REVENUE_KEYS_TO_HIDE.includes(f.key) ||
-    /WEDLY\s*매출/i.test(f.label) ||
-    /매출.*VAT/.test(f.label);
-
   // 칸 목록 자동 갱신 — config(합계카드 설정)와 동일하게 최초 1회 + 1분 간격 + 앱 복귀(visibilitychange/focus) 시 재요청.
   // PWA 처럼 화면이 오래 떠 있어도 관리자가 바꾼 칸이 자동 반영되게 함.
   // 표(tiers)는 아래 useEffect([rawValue, fields])가 재계산하므로 여기선 setFields 만 한다.
@@ -975,12 +976,15 @@ export default function SettlementInfoTab({
   const [draftDateFormula, setDraftDateFormula] = useState<DateFormulaSpec>({ mode: "offset", baseKey: "", offsets: [{ amount: 1, unit: "day" }] });
   const [draftOptions, setDraftOptions] = useState<string[]>([]); // type==="select" 보기 목록 초안
   const [formulaError, setFormulaError] = useState<string>("");
+  // 칸 이름 오류(숨긴 WEDLY 매출 칸과 겹침) — 이름 입력 바로 아래에 보인다.
+  const [labelError, setLabelError] = useState<string>("");
   // 조건별 수식 편집 상태. null = 조건 안 씀(기본 식만). 객체면 "값에 따라 다른 식" 켠 상태.
   //   rules: 규칙별 기준 칸(leftKey) + 비교 대상(right: 글자/다른 칸) + 식.
   const [draftConditional, setDraftConditional] = useState<DraftConditional | null>(null);
 
   const openAddField = useCallback(() => {
     setDraftLabel("");
+    setLabelError("");
     setDraftType("text");
     setDraftFormula([]);
     setDraftFormulaResult("number");
@@ -995,6 +999,7 @@ export default function SettlementInfoTab({
     const cur = fields.find((f) => f.key === key);
     if (!cur) return;
     setDraftLabel(cur.label);
+    setLabelError("");
     setFieldEditModal({ mode: "rename", key, label: cur.label });
   }, [fields]);
   const openChangeType = useCallback((key: string) => {
@@ -1071,9 +1076,11 @@ export default function SettlementInfoTab({
   const confirmFieldEdit = useCallback(() => {
     if (!fieldEditModal) return;
     const cleanedOptions = draftOptions.map((o) => o.trim()).filter((o) => o !== "");
+    // 새 칸 키는 화면에 안 보이는 숨긴 칸 키와도 겹치지 않게 만든다(저장 때 숨긴 칸을 다시 끼운다).
+    const keyPool = [...fields, ...hiddenFieldsRef.current.map((s) => s.field)];
     // 여러 명을 쉼표로 이어 저장하는 칸만 검사한다. 보기 추가·수정·타입 변경·새 칸도 같은 경계를 쓴다.
     const selectKey = fieldEditModal.mode === "add"
-      ? generateFieldKey(draftLabel.trim(), fields)
+      ? generateFieldKey(draftLabel.trim(), keyPool)
       : fieldEditModal.mode === "changeType" ? fieldEditModal.key : null;
     if (draftType === "select" && selectKey !== null && multiPersonSelectKeys?.includes(selectKey)
       && cleanedOptions.some((name) => name.includes(","))) {
@@ -1083,22 +1090,26 @@ export default function SettlementInfoTab({
     if (fieldEditModal.mode === "add") {
       const label = draftLabel.trim();
       if (!label) return;
+      if (conflictsWithHiddenField({ key: generateFieldKey(label, keyPool), label, type: draftType }, hiddenFieldsRef.current, isHiddenRevenueField)) {
+        setLabelError(HIDDEN_LABEL_ERROR);
+        return;
+      }
       let newField: FieldDef;
       if (draftType === "formula") {
         if (draftFormulaResult === "date") {
-          newField = { key: generateFieldKey(label, fields), label, type: "formula", formulaResult: "date", dateFormula: draftDateFormula };
+          newField = { key: generateFieldKey(label, keyPool), label, type: "formula", formulaResult: "date", dateFormula: draftDateFormula };
         } else {
           const v = validateDraftFormula();
           if (!v.ok) { setFormulaError(v.msg); return; }
           const vc = validateDraftConditional();
           if (!vc.ok) { setFormulaError(vc.msg); return; }
-          newField = { key: generateFieldKey(label, fields), label, type: "formula", formula: v.terms, formulaResult: draftFormulaResult };
+          newField = { key: generateFieldKey(label, keyPool), label, type: "formula", formula: v.terms, formulaResult: draftFormulaResult };
           if (vc.conditional) newField.conditional = vc.conditional;
         }
       } else if (draftType === "select") {
-        newField = { key: generateFieldKey(label, fields), label, type: "select", options: cleanedOptions };
+        newField = { key: generateFieldKey(label, keyPool), label, type: "select", options: cleanedOptions };
       } else {
-        newField = { key: generateFieldKey(label, fields), label, type: draftType };
+        newField = { key: generateFieldKey(label, keyPool), label, type: draftType };
       }
       // 칸 범위(scope) 부여 — 서버가 공통/커스텀 저장소를 가른다. off 모드는 scope 없음(현행).
       const newScope =
@@ -1117,6 +1128,11 @@ export default function SettlementInfoTab({
     } else if (fieldEditModal.mode === "rename") {
       const label = draftLabel.trim();
       if (!label || label === fieldEditModal.label) { setFieldEditModal(null); return; }
+      const cur = fields.find((f) => f.key === fieldEditModal.key);
+      if (cur && conflictsWithHiddenField({ ...cur, label }, hiddenFieldsRef.current, isHiddenRevenueField)) {
+        setLabelError(HIDDEN_LABEL_ERROR);
+        return;
+      }
       const next = fields.map((f) => f.key === fieldEditModal.key ? { ...f, label } : f);
       setFields(next);
       persistFields(next);
@@ -2495,11 +2511,13 @@ export default function SettlementInfoTab({
                     type="text"
                     autoFocus
                     value={draftLabel}
-                    onChange={(e) => setDraftLabel(e.target.value)}
+                    onChange={(e) => { setDraftLabel(e.target.value); setLabelError(""); }}
                     onKeyDown={(e) => { if (e.key === "Enter") confirmFieldEdit(); if (e.key === "Escape") setFieldEditModal(null); }}
+                    aria-invalid={labelError ? true : undefined}
                     className="mt-1 block w-full px-3 py-2 text-[13px] border border-wedly-bd rounded-lg bg-white text-wedly-t1 placeholder:text-wedly-muted focus:outline-none focus:ring-2 focus:ring-wedly-accent/30 focus:border-wedly-accent hover:border-wedly-accent/50 transition-colors"
                     placeholder="예: 비고"
                   />
+                  {labelError && <span role="alert" className="mt-1 block text-[11px] text-wedly-red px-1">{labelError}</span>}
                 </label>
               )}
               {fieldEditModal.mode !== "rename" && (

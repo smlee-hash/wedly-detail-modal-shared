@@ -1015,6 +1015,8 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
         setLockDropped(true);
       }
     }, [contractLocked]);
+    // 다른 탭으로 옮기면 쓰던 미팅 카드도 닫히니 치는 중이 아니다.
+    useEffect(() => { typingRef.current = false; }, [shownSubTab]);
     // 첫 계약 줄을 기다리는 금액 저장이 읽을 이 마운트의 현재 값. 그려질 때마다 갱신하고 기다리는 요청에 확인을 맡긴다.
     const liveRef = useRef<MountedPanelView>({ panelScope, policyRows, rowsLoadFailed, onSaved });
     useEffect(() => {
@@ -1079,6 +1081,8 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
         setLockDropped(true);
         return;
       }
+      // 저장이 시작되면 치는 중이 아니다 — 날짜 칸 Enter·미팅 저장 단추처럼 칸 떠남 없이 저장하는 경우도 있다.
+      typingRef.current = false;
       setErr(null);
       let release = () => {};
       try {
@@ -1231,6 +1235,8 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
         setLockDropped(true);
         return;
       }
+      // 저장이 시작되면 치는 중이 아니다 — 날짜 칸은 Enter 로 저장하고 칸을 닫아 칸 떠남이 오지 않는다.
+      typingRef.current = false;
       // 요청을 시작한 고객·소유자 목록·컨테이너를 끝까지 유지한다.
       const scope = tierSaveScopeFor(key);
       if (pendingTierSaves.has(scope)) {
@@ -1519,11 +1525,12 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
         )}
 
         {/* 계약정보·정산정보·환불정보·미팅정보 탭에서 글자를 치는 중인지만 본다 — 치는 중에 목록 받기가 끊기면 값을 저장하지 않고 안내한다.
-            칸을 떠나면(저장이 시작되면) 치는 중이 아니다. 히스토리 탭은 따로 본다. */}
+            칸을 떠나면 저장이 시작되니 치는 중이 아니다. 미팅은 칸을 떠나도 저장 단추를 누르기 전까지 쓰던 내용이라
+            저장이 시작되거나 탭을 옮길 때까지 치는 중으로 본다. 히스토리 탭은 따로 본다. */}
         <div
           className="flex-1"
           onInput={() => { if (shownSubTab !== "history") typingRef.current = true; }}
-          onBlur={() => { typingRef.current = false; }}
+          onBlur={() => { if (shownSubTab !== "meetings") typingRef.current = false; }}
         >
           {contractLocked && shownSubTab !== "history" && (
             <div className={lockDroppedMessage ? "px-4 pb-4 pt-3" : "p-4"}>
