@@ -30,7 +30,8 @@ afterEach(async () => {
 
 function setup() {
   let resolveCreate!: (id: string) => void;
-  const create = vi.fn(() => new Promise<string>((resolve) => { resolveCreate = resolve; }));
+  let rejectCreate!: (reason: Error) => void;
+  const create = vi.fn(() => new Promise<string>((resolve, reject) => { resolveCreate = resolve; rejectCreate = reject; }));
   const save = vi.fn<(...args: unknown[]) => Promise<void>>(async () => {});
   const captured: { meetings: { onSave: (json: string) => void } | null } = { meetings: null };
   const MeetingsTab = (props: { onSave: (json: string) => void }) => {
@@ -51,7 +52,7 @@ function setup() {
     };
     await act(async () => root.render(<Panel {...props} />));
   };
-  return { create, save, captured, draw, resolveCreate: (id: string) => resolveCreate(id) };
+  return { create, save, captured, draw, resolveCreate: (id: string) => resolveCreate(id), rejectCreate: (reason: Error) => rejectCreate(reason) };
 }
 
 async function editField(label: string, value: string) {
@@ -131,6 +132,122 @@ describe("조회 기준(연락처·사업자번호)이 바뀌어도 같은 회�
     await t.draw("meetings", { "02상호명": "무명A" });
     await act(async () => { t.captured.meetings!.onSave('[{"id":"a"}]'); });
     await t.draw("meetings", { _id: "identified-x", "02상호명": "식별X" });
+    await t.draw("meetings", { "02상호명": "무명B" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"b"}]'); });
+    expect(t.create).toHaveBeenCalledTimes(2);
+  });
+});
+
+// 식별자(_id·사업자번호·연락처)가 전혀 없는 행은 창 안에서만 쓰는 익명 범위로 계약 만들기를 나눈다.
+// 개선 줄(NO.- 2026-12-06-2): 저장 도중 식별자를 얻어도 진행 중이던 계약 만들기를 잃지 않아야 한다.
+// 이름만 보고 「다른 행으로 바뀜」을 가리면 같은 행의 상호명 수정(한글 조합 「삼」→「사마」 등)을 오판해 계약을 두 번 만든다(12/11 리뷰) —
+// 식별자 없는 행은 한 창에 하나뿐이라(새 업체 등록 창) 이름이 바뀌어도 같은 범위를 쓴다.
+describe("식별자 없는 행의 익명 계약 범위", () => {
+  it("식별자 없는 행의 상호명을 앞부분이 아닌 꼴로 고쳐도(한글 조합 중) 계약을 한 번만 만든다", async () => {
+    const t = setup();
+    await t.draw("meetings", { "02상호명": "삼" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"a"}]'); });
+    await t.draw("meetings", { "02상호명": "사마" });
+    await t.draw("meetings", { "02상호명": "삼아" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"b"}]'); });
+    expect(t.create).toHaveBeenCalledTimes(1);
+    await act(async () => t.resolveCreate("created-one"));
+    expect(t.save).toHaveBeenCalledTimes(2);
+    expect(t.save.mock.calls.every((c) => c[0] === "created-one")).toBe(true);
+  });
+
+  it("상호명을 지웠다가 다른 이름으로 다시 써도 같은 창이면 계약을 한 번만 만든다", async () => {
+    const t = setup();
+    await t.draw("meetings", { "02상호명": "대한" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"a"}]'); });
+    await t.draw("meetings", { "02상호명": "" });
+    await t.draw("meetings", { "02상호명": "민국" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"b"}]'); });
+    expect(t.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("같은 행의 상호명을 이어서 입력하는 중에는 범위를 바꾸지 않는다", async () => {
+    const t = setup();
+    await t.draw("meetings", { "02상호명": "삼아" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"a"}]'); });
+    await t.draw("meetings", { "02상호명": "삼아오토" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"b"}]'); });
+    expect(t.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("이름 칸이 비어 있던 행에 이름이 채워져도 같은 행으로 본다", async () => {
+    const t = setup();
+    await t.draw("meetings", {});
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"a"}]'); });
+    await t.draw("meetings", { "02상호명": "새 업체" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"b"}]'); });
+    expect(t.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("저장 도중 식별자 없는 행이 연락처를 얻어도 진행 중인 계약 만들기에 이어 쓴다", async () => {
+    const t = setup();
+    await t.draw("contract", { "02상호명": "무명" });
+    await editField("담당자", "첫 담당");
+    expect(t.create).toHaveBeenCalledTimes(1);
+    await t.draw("meetings", { "02상호명": "무명", "04연락처": "010-1111-1111" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"m1"}]'); });
+    expect(t.create).toHaveBeenCalledTimes(1);
+    await act(async () => t.resolveCreate("created-one"));
+    expect(t.create).toHaveBeenCalledTimes(1);
+    expect(t.save.mock.calls.map((c) => c.slice(0, 2))).toEqual(expect.arrayContaining([
+      ["created-one", "계약정보_차수"], ["created-one", "_meetings"],
+    ]));
+    expect(t.save.mock.calls.every((c) => c[0] === "created-one")).toBe(true);
+  });
+
+  it("만들기가 끝난 뒤(목록엔 아직 안 보임) 식별자를 얻어도 같은 계약 줄에 이어 쓴다", async () => {
+    const t = setup();
+    await t.draw("meetings", { "02상호명": "무명" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"m1"}]'); });
+    await act(async () => t.resolveCreate("created-one"));
+    expect(t.create).toHaveBeenCalledTimes(1);
+    await t.draw("meetings", { "02상호명": "무명", "15사업자번호": "123-45-67890" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"m2"}]'); });
+    expect(t.create).toHaveBeenCalledTimes(1);
+    expect(t.save.mock.calls.map((c) => [c[0], c[1]])).toEqual([["created-one", "_meetings"], ["created-one", "_meetings"]]);
+  });
+
+  it("옮겨 온 계약 만들기가 실패하면 새 범위에서도 다음 저장이 다시 만들어 본다", async () => {
+    const t = setup();
+    await t.draw("meetings", { "02상호명": "무명" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"m1"}]'); });
+    await t.draw("meetings", { "02상호명": "무명", "04연락처": "010-1111-1111" });
+    await act(async () => t.rejectCreate(new Error("만들기 실패")));
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"m2"}]'); });
+    expect(t.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("식별자 없는 행에서 이름이 다른 식별된 업체로 바뀌면 만들던 계약을 그 업체로 옮기지 않는다", async () => {
+    const t = setup();
+    await t.draw("meetings", { "02상호명": "무명A" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"a"}]'); });
+    expect(t.create).toHaveBeenCalledTimes(1);
+    await t.draw("meetings", { _id: "company-x", "02상호명": "업체X" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"x"}]'); });
+    expect(t.create).toHaveBeenCalledTimes(2);
+    await act(async () => t.resolveCreate("created-x"));
+    expect(t.save.mock.calls.map((c) => c[0])).toEqual(["created-x"]);
+  });
+
+  it("식별자를 얻으면서 대표자명이 달라지면 같은 행으로 보지 않아 옮기지 않는다", async () => {
+    const t = setup();
+    await t.draw("meetings", { "02상호명": "무명", "02대표자명": "김갑" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"a"}]'); });
+    await t.draw("meetings", { "02상호명": "무명", "02대표자명": "이을", "04연락처": "010-1111-1111" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"b"}]'); });
+    expect(t.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("식별자를 얻은 행에서 다시 식별자 없는 다른 행으로 바뀌면 옮겨 간 계약을 이어 쓰지 않는다", async () => {
+    const t = setup();
+    await t.draw("meetings", { "02상호명": "무명A" });
+    await act(async () => { t.captured.meetings!.onSave('[{"id":"a"}]'); });
+    await t.draw("meetings", { "02상호명": "무명A", "04연락처": "010-1111-1111" });
     await t.draw("meetings", { "02상호명": "무명B" });
     await act(async () => { t.captured.meetings!.onSave('[{"id":"b"}]'); });
     expect(t.create).toHaveBeenCalledTimes(2);
