@@ -41,6 +41,7 @@ import {
   ContractLockedError, resolveContractLock,
 } from "./gov-contract-lock";
 import { buildGovEvalBase } from "./gov-eval-context";
+import { mergeTiersAcrossRows, splitMergedTiers, parseMergedTierId, parseTierArray } from "./gov-merged-tiers";
 
 // dms 두 갈래 핀의 prop 차이를 흡수(느슨한 타입). 런타임은 각 갈래 컴포넌트가 자기 prop 만 사용.
 const SettlementInfoTab = SettlementInfoTabBase as unknown as ComponentType<Record<string, unknown>>;
@@ -184,6 +185,13 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     onSubTabChange?: (t: string) => void;
   }) {
     const policyRows = config.filterPolicyRows(rows);
+    const TIER_KEYS = ["계약정보_차수", "정산정보", "환불정보_차수"] as const;
+    // ★policyRows 는 렌더마다 새 배열이라 그대로 의존성에 쓰면 아래 합치기 계산이 매 렌더 새로 돈다.
+    //   그래서 「줄 id + 차수 원문」만 뽑은 글자를 기준으로 삼는다(ERP 판 독립 리뷰 F7 과 같은 이유).
+    const policyKey = policyRows
+      .map((r) => `${r.entryId}:${TIER_KEYS.map((k) => JSON.stringify((r.row ?? {})[k] ?? null)).join("|")}`)
+      .join("\u0001");
+    const policyOwnerIds = useMemo(() => policyRows.map((r) => r.entryId), [policyKey]); // eslint-disable-line react-hooks/exhaustive-deps
     // 항목이 없어도 히스토리로 먼저 연다 — 첫 메모 입력칸(또는 안내)이 바로 보이게(재작업 2026-07-15).
     // 기존엔 항목 없으면 '계약정보'로 열려, 첫 메모 입력이 가능한지 알기 어려웠다.
     const [subTab, setSubTab] = useState<SubTab>("history");
@@ -200,9 +208,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       hiddenSubTabs,
       historyOnly,
     });
-    const [sel, setSel] = useState(0);
     const [err, setErr] = useState<string | null>(null);
-    const [busy, setBusy] = useState(false);
     const [userName, setUserName] = useState("");
     const createdIdRef = useRef<string>("");
     const createPromiseRef = useRef<Promise<string> | null>(null);
@@ -224,8 +230,10 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       createPromiseRef.current = null;
     }, [anchorKey]);
 
-    const idx = policyRows.length ? Math.min(sel, policyRows.length - 1) : -1;
-    const entry = idx >= 0 ? policyRows[idx] : null;
+    // 계약 알약(「계약 1·2 / + 추가」)을 없애 「보고 있는 계약 고르기」가 사라졌다. entryId·data 는 항상
+    // 대표 줄(첫 줄)을 가리키며, 첫 저장 때 줄 만들기·미팅정보 저장처럼 **한 줄을 골라야 하는 일**의 기준으로 쓴다.
+    // 계약·정산·환불 차수는 아래 mergedTiers 가 그 회사의 모든 계약 줄에서 모아 한 목록으로 보여 준다.
+    const entry = policyRows[0] ?? null;
     const entryId = entry?.entryId ?? "";
     const data = (entry?.row ?? {}) as Record<string, unknown>;
 
@@ -425,20 +433,6 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       }
     }
 
-    async function addContract() {
-      if (busy || !config.createContract) return;
-      setBusy(true);
-      setErr(null);
-      try {
-        await config.createContract(primaryRow);
-        onSaved?.();
-      } catch (e) {
-        setErr(e instanceof Error ? e.message : "계약 생성에 실패했습니다.");
-      } finally {
-        setBusy(false);
-      }
-    }
-
     // 어댑터가 공급하는 기본정보 정의 기반 조건 옵션(ERP가 conditionBasicDomain 주입 시 사용).
     const [condFromDefs, setCondFromDefs] = useState<Array<{ key: string; label: string; options?: Array<{ value: string; badgeClass?: string }> }> | null>(null);
     useEffect(() => {
@@ -457,7 +451,85 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       return () => { alive = false; };
     }, [adapter, config.conditionBasicDomain, config.enableConditionalFormula]);
 
-    const onSaveFor = (key: string) => (canEditValues ? (json: string) => saveOrCreate(key, json) : () => {});
+    // ── 차수 합치기 ────────────────────────────────────────────────────────────
+    // 그 회사의 계약 줄 전부에서 같은 종류 차수를 모아 한 목록으로 보여 준다(오래된 것부터 —
+    // 번호를 그 자리로 매기고, 화면은 최신이 맨 위로 뒤집힌다). 합쳐 **보여 줄 뿐** 자료는 옮기지
+    // 않는다: 차수 id 에 주인 줄 번호를 박아 두고, 저장할 때 원래 id·원래 줄로 되돌린다.
+    // (ERP 판과 같은 구조 — 노션 「컨설턴트 앱 상세정보에 계약 1 / 계약 2 탭이 남아 있고 삭제되지 않는 오류」)
+    const mergedTiers = useMemo(() => {
+      const src = policyRows.map((r) => ({ entryId: r.entryId, row: (r.row ?? {}) as Record<string, unknown> }));
+      const out: Record<string, string> = {};
+      for (const key of TIER_KEYS) out[key] = JSON.stringify(mergeTiersAcrossRows(src, key).tiers);
+      return out;
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [policyKey]);
+
+    /** 합친 목록이 저장될 때 — 줄마다 나눠 저장한다. 바뀐 줄만 실제로 보낸다. */
+    async function saveMergedTiers(key: string, json: string) {
+      if (!config.savePolicyField) return;
+      setErr(null);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(json);
+      } catch {
+        setErr("차수 값을 읽지 못했습니다.");
+        return;
+      }
+      const saved = Array.isArray(parsed) ? (parsed as Record<string, unknown>[]) : [];
+      const owners = policyOwnerIds;
+      if (owners.length === 0) {
+        // 계약 줄이 아직 없다 — 기존 길(첫 저장 때 자동 생성)로 넘긴다.
+        await saveOrCreate(key, json);
+        return;
+      }
+      const byOwner = splitMergedTiers(saved, owners);
+      // ★어느 줄이 실제로 써졌는지 센다. 중간에 실패해도 **이미 써진 것은 화면에 반영**해야
+      //   한다 — 안 그러면 화면은 옛 상태를 계속 보여 주고 서버만 바뀐 「반쪽 저장」이 된다.
+      //   실패한 줄은 건수를 들어 알린다.
+      const wrote: string[] = [];
+      const failed: string[] = [];
+      let firstError = "";
+      for (const [ownerId, tiers] of byOwner) {
+        const before = JSON.stringify(parseTierArray((policyRows.find((r) => r.entryId === ownerId)?.row ?? {})[key]));
+        const after = JSON.stringify(tiers);
+        if (before === after) continue; // 안 바뀐 줄은 건드리지 않는다
+        try {
+          await config.savePolicyField(ownerId, key, after);
+          wrote.push(ownerId);
+        } catch (e) {
+          failed.push(ownerId);
+          if (!firstError) firstError = e instanceof Error ? e.message : "저장에 실패했습니다.";
+        }
+      }
+      if (failed.length > 0) {
+        setErr(
+          `계약 ${failed.length}건의 차수를 저장하지 못했습니다${wrote.length > 0 ? ` (${wrote.length}건은 저장됨)` : ""}. ` +
+          `${firstError} 화면을 새로 고쳐 실제 저장된 값을 확인해 주세요.`,
+        );
+      }
+      // 성공·실패와 무관하게 다시 읽는다 — 화면이 서버와 어긋난 채로 남지 않게.
+      if (wrote.length > 0 || failed.length > 0) onSaved?.();
+    }
+
+    /** 합친 차수 id 에 박힌 주인 줄과 원래 차수 id. **자리(index)로 찾지 않는다** —
+     *  차수를 지운 직후 자리가 밀려 엉뚱한 줄을 가리키는 문제를 막는다(ERP 판 독립 리뷰 F6).
+     *  파트너 정산 뱃지는 `entryId + 원래 tierId` 로 붙으므로 둘 다 되돌려 넘겨야 한다. */
+    function ownerOfTier(mergedId: string): { entryId: string; tierId: string } {
+      const ref = parseMergedTierId(mergedId);
+      const owner = (ref && policyOwnerIds[ref.ownerIndex]) || policyOwnerIds[0] || entryId;
+      return { entryId: owner, tierId: ref ? ref.originalId : mergedId };
+    }
+
+    /** 수수료 비율은 **그 차수가 실제로 속한 계약 줄** 기준으로 — 합치면서 대표 줄 비율이
+     *  남의 줄 차수에 쓰이던 것을 막는다(ERP 판 독립 리뷰 F3, 돈 칸). */
+    const rateRowForTier = (tier: Record<string, unknown>) => {
+      const ref = parseMergedTierId(tier?.id);
+      const owner = ref ? policyOwnerIds[ref.ownerIndex] : undefined;
+      const found = owner ? policyRows.find((r) => r.entryId === owner) : undefined;
+      return found ? ({ ...evalBase, ...(found.row ?? {}) } as Record<string, unknown>) : null;
+    };
+
+    const onSaveTiersFor = (key: string) => (canEditValues ? (json: string) => { void saveMergedTiers(key, json); } : () => {});
     // 조건 "기준 칸" 표준 후보를 만드는 함수 — 앱(어댑터)이 넘겨줄 때만 쓴다.
     // 화면 부품(@wedly/ui-shared)에서 직접 가져오면, 그 함수가 없는 판을 무는 앱(하이브·일루아 v0.29)이
     // 화면을 열기도 전에 빌드에서 죽는다. 그래서 앱이 주입하는 형태로 받는다.
@@ -504,6 +576,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       addButtonSuffixOverride: "정산",
       enableConditionalFormula: config.enableConditionalFormula,
       conditionFieldOptions: condOpts,
+      rateRowForTier,
     };
 
     const lockDroppedMessage = contractLocked && lockDropped ? CONTRACT_LOCK_DROPPED_NOTICE : undefined;
@@ -517,31 +590,9 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
           </div>
         )}
 
-        {/* 계약이 여러 건일 때만 선택바 */}
-        {policyRows.length > 1 && !(historyOnly && historyOwnerIds) && (
-          <div className="flex items-center gap-1 overflow-x-auto px-4 pt-3">
-            {policyRows.map((r, i) => (
-              <button
-                key={r.entryId}
-                onClick={() => setSel(i)}
-                className={`flex-shrink-0 rounded-full px-3 py-1 text-[12px] font-medium transition-colors ${
-                  i === idx ? "bg-wedly-bg-blue text-wedly-accent-ink" : "text-wedly-t2 hover:bg-wedly-bg-gray hover:text-wedly-t2"
-                }`}
-              >
-                계약 {i + 1}
-              </button>
-            ))}
-            {canEditValues && config.createContract && !historyOnly && (
-              <button
-                onClick={addContract}
-                disabled={busy}
-                className="ml-1 flex-shrink-0 rounded-full px-2.5 py-1 text-[12px] text-wedly-t2 hover:bg-wedly-bg-gray hover:text-wedly-t1 disabled:opacity-50"
-              >
-                + 추가
-              </button>
-            )}
-          </div>
-        )}
+        {/* 계약 알약 줄(계약 1·2·3 + 추가)은 없앴다 — 노션 「컨설턴트 앱 상세정보에 계약 1 / 계약 2 탭이 남아 있고
+            삭제되지 않는 오류」. 한 회사의 계약 줄 여러 개를 알약으로 나눠 보여 주는 바람에 ERP 와 구조가 달랐고,
+            값 없는 줄이 빈 「계약 2」 카드로 떠 지울 수도 없었다. 이제 아래에서 차수를 한 목록으로 합쳐 보여 준다. */}
 
         {/* 하위 탭 바 — 알약형 (히스토리 전용 모드에서는 탭 자체가 없다) */}
         {!historyOnly && !hideSubTabBar && (
@@ -581,11 +632,6 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
           {contractLocked && shownSubTab !== "history" && (
             <div className={lockDroppedMessage ? "px-4 pb-4 pt-3" : "p-4"}>
               <ContractLoadFailedBox body={CONTRACT_LOCK_BODY} />
-            </div>
-          )}
-          {historyOnly && policyRows.length > 1 && !historyOwnerIds && (
-            <div className="px-4 pt-3 text-[11px] font-semibold text-wedly-t2 break-keep">
-              「계약 {idx + 1}」의 기록 — 위 알약으로 다른 계약의 기록을 볼 수 있어요
             </div>
           )}
           {shownSubTab === "history" && (
@@ -629,21 +675,21 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
           {shownSubTab === "contract" && !contractLocked && (
             <div className="p-4">
               {config.renderSubTabHeader?.({ subTab: "contract", entryId })}
-              <SettlementInfoTab {...settlementCommon} rawValue={data["계약정보_차수"] ?? null} onSave={onSaveFor("계약정보_차수")} storagePrefix="contract" addButtonSuffixOverride="계약" renderTierBadge={config.renderTierBadge ? (i: number, tid: string, dup?: boolean) => config.renderTierBadge!({ entryId, kind: "contract", index: i, tierId: tid, tierIdDuplicated: dup }) : undefined} fieldsApiPath={config.contractFieldsPath} sectionTitle="계약정보" />
+              <SettlementInfoTab {...settlementCommon} rawValue={mergedTiers["계약정보_차수"] ?? null} onSave={onSaveTiersFor("계약정보_차수")} storagePrefix="contract" addButtonSuffixOverride="계약" renderTierBadge={config.renderTierBadge ? (i: number, tid: string, dup?: boolean) => { const o = ownerOfTier(tid); return config.renderTierBadge!({ entryId: o.entryId, kind: "contract", index: i, tierId: o.tierId, tierIdDuplicated: dup }); } : undefined} fieldsApiPath={config.contractFieldsPath} sectionTitle="계약정보" />
             </div>
           )}
 
           {shownSubTab === "settlement" && !contractLocked && (
             <div className="p-4">
               {config.renderSubTabHeader?.({ subTab: "settlement", entryId })}
-              <SettlementInfoTab {...settlementCommon} rawValue={data["정산정보"] ?? null} onSave={onSaveFor("정산정보")} storagePrefix="settlement" renderTierBadge={config.renderTierBadge ? (i: number, tid: string, dup?: boolean) => config.renderTierBadge!({ entryId, kind: "settlement", index: i, tierId: tid, tierIdDuplicated: dup }) : undefined} fieldsApiPath={config.settlementFieldsPath} sectionTitle="정산정보" />
+              <SettlementInfoTab {...settlementCommon} rawValue={mergedTiers["정산정보"] ?? null} onSave={onSaveTiersFor("정산정보")} storagePrefix="settlement" renderTierBadge={config.renderTierBadge ? (i: number, tid: string, dup?: boolean) => { const o = ownerOfTier(tid); return config.renderTierBadge!({ entryId: o.entryId, kind: "settlement", index: i, tierId: o.tierId, tierIdDuplicated: dup }); } : undefined} fieldsApiPath={config.settlementFieldsPath} sectionTitle="정산정보" />
             </div>
           )}
 
           {shownSubTab === "refund" && !contractLocked && (
             <div className="p-4">
               {config.renderSubTabHeader?.({ subTab: "refund", entryId })}
-              <SettlementInfoTab {...settlementCommon} rawValue={data["환불정보_차수"] ?? null} onSave={onSaveFor("환불정보_차수")} storagePrefix="refund" addButtonSuffixOverride="환불" renderTierBadge={config.renderTierBadge ? (i: number, tid: string, dup?: boolean) => config.renderTierBadge!({ entryId, kind: "refund", index: i, tierId: tid, tierIdDuplicated: dup }) : undefined} fieldsApiPath={config.refundFieldsPath} sectionTitle="환불정보" />
+              <SettlementInfoTab {...settlementCommon} rawValue={mergedTiers["환불정보_차수"] ?? null} onSave={onSaveTiersFor("환불정보_차수")} storagePrefix="refund" addButtonSuffixOverride="환불" renderTierBadge={config.renderTierBadge ? (i: number, tid: string, dup?: boolean) => { const o = ownerOfTier(tid); return config.renderTierBadge!({ entryId: o.entryId, kind: "refund", index: i, tierId: o.tierId, tierIdDuplicated: dup }); } : undefined} fieldsApiPath={config.refundFieldsPath} sectionTitle="환불정보" />
             </div>
           )}
 
