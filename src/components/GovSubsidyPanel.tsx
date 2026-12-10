@@ -458,8 +458,16 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     // (ERP 판과 같은 구조 — 노션 「컨설턴트 앱 상세정보에 계약 1 / 계약 2 탭이 남아 있고 삭제되지 않는 오류」)
     const mergedTiers = useMemo(() => {
       const src = policyRows.map((r) => ({ entryId: r.entryId, row: (r.row ?? {}) as Record<string, unknown> }));
-      const out: Record<string, string> = {};
-      for (const key of TIER_KEYS) out[key] = JSON.stringify(mergeTiersAcrossRows(src, key).tiers);
+      const out: Record<string, string | null> = {};
+      for (const key of TIER_KEYS) {
+        // 어느 줄에도 저장된 값이 아예 없으면(계약 줄 0건 포함) null — 정산 탭이 「처음 쓰는 회사」로
+        // 빈 차수 1개를 띄운다. 분명한 `[]`(지운 뒤)만 빈 목록으로 남는다. (parseTiersKeepEmpty)
+        const neverSaved = src.every(({ row }) => {
+          const v = row[key];
+          return v === null || v === undefined || (typeof v === "string" && v.trim() === "");
+        });
+        out[key] = neverSaved ? null : JSON.stringify(mergeTiersAcrossRows(src, key).tiers);
+      }
       return out;
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [policyKey]);
@@ -529,7 +537,8 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       return found ? ({ ...evalBase, ...(found.row ?? {}) } as Record<string, unknown>) : null;
     };
 
-    const onSaveTiersFor = (key: string) => (canEditValues ? (json: string) => { void saveMergedTiers(key, json); } : () => {});
+    // 저장 약속(Promise)을 그대로 돌려준다 — 호출한 쪽이 끝나기를 기다릴 수 있어야 한다(원래 onSaveFor 와 같은 동작).
+    const onSaveTiersFor = (key: string) => (canEditValues ? (json: string) => saveMergedTiers(key, json) : () => {});
     // 조건 "기준 칸" 표준 후보를 만드는 함수 — 앱(어댑터)이 넘겨줄 때만 쓴다.
     // 화면 부품(@wedly/ui-shared)에서 직접 가져오면, 그 함수가 없는 판을 무는 앱(하이브·일루아 v0.29)이
     // 화면을 열기도 전에 빌드에서 죽는다. 그래서 앱이 주입하는 형태로 받는다.

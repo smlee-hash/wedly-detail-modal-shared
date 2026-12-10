@@ -141,7 +141,8 @@ function render(config: GovSubsidyPanelConfig, rs: Rows, extra: Record<string, u
 
 const historyProps = () => last(captured.history);
 const historyAdapter = () => historyProps().adapter as HistoryAdapterLike;
-const FEE_JSON = '{"차수":[{"id":"t1"}]}';
+// 정산 탭이 돌려주는 실제 모양 — 차수 배열. (합친 차수를 줄마다 나눠 저장하므로 객체 모양은 쓰이지 않는다)
+const FEE_JSON = '[{"id":"t1"}]';
 // 계약정보 탭의 수수료 저장 — 패널이 SettlementInfoTab 에 넘긴 onSave 를 그대로 부른다.
 async function saveFee(config: GovSubsidyPanelConfig, rs: Rows) {
   const r = render(config, rs, { subTab: "contract", onSubTabChange: () => {}, hideSubTabBar: true });

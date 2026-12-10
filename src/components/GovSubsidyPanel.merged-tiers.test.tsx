@@ -201,10 +201,19 @@ describe("차수 합치기 — 저장은 원래 줄로 되돌린다", () => {
   it("계약 줄이 아직 없으면 예전 길로 간다 — 첫 저장 때 줄을 만들고 합친 id 를 쓰지 않는다", async () => {
     const empty = rowsWith({});
     const { tab } = renderTab(empty, "contract");
-    expect(rawTiers(tab)).toEqual([]);
+    // 저장된 값이 아예 없으면 null — 정산 탭이 「처음 쓰는 회사」로 빈 1차 칸을 띄운다(빈 목록 `[]` 아님).
+    expect(tab.rawValue ?? null).toBeNull();
     await (tab.onSave as (json: string) => void | Promise<void>)(JSON.stringify([{ id: "tier-new-1", 금액: 5 }]));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(createContract).toHaveBeenCalledTimes(1);
     expect(savePolicyField).toHaveBeenCalledWith("pol-new", "계약정보_차수", JSON.stringify([{ id: "tier-new-1", 금액: 5 }]));
+  });
+
+  it("계약 줄은 있는데 어느 줄에도 값이 없으면 null(처음 쓰는 회사), 지운 뒤의 분명한 `[]` 는 빈 목록 그대로다", () => {
+    const fresh = renderTab(rowsWith({ "pol-1": {}, "pol-2": { 계약정보_차수: "  " } }), "contract");
+    expect(fresh.tab.rawValue ?? null).toBeNull();
+
+    const cleared = renderTab(rowsWith({ "pol-1": { 계약정보_차수: [] }, "pol-2": {} }), "contract");
+    expect(rawTiers(cleared.tab)).toEqual([]);
   });
 });
