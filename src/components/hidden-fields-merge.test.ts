@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { FieldDef } from "@wedly/ui-shared";
-import { splitHiddenFields, mergeHiddenFields } from "./hidden-fields-merge";
+import { splitHiddenFields, mergeHiddenFields, conflictsWithHiddenField } from "./hidden-fields-merge";
 
 function field(key: string, extra: Partial<FieldDef> = {}): FieldDef {
   return { key, label: key, type: "text", ...extra };
@@ -142,5 +142,29 @@ describe("splitHiddenFields + mergeHiddenFields 왕복", () => {
       { field: H2, index: 3 },
     ]);
     expect(mergeHiddenFields(visible, hidden)).toEqual(all);
+  });
+});
+
+describe("conflictsWithHiddenField — 숨긴 칸과 겹치는 새 이름 막기", () => {
+  const hidden = [{ field: H1, index: 1 }, { field: H2, index: 3 }];
+  // 실제 정산 탭 판정과 같게 「매출…VAT」 이름도 숨긴다.
+  const isHiddenLike = (f: FieldDef) => isHidden(f) || /매출.*VAT/.test(f.label);
+
+  it("숨긴 칸과 같은 이름(앞뒤 빈칸 무시)이면 막는다", () => {
+    expect(conflictsWithHiddenField(field("새칸", { label: " WEDLY 매출(VAT포함) " }), hidden, isHiddenLike)).toBe(true);
+  });
+
+  it("저장하면 다시 숨겨질 이름이면 숨긴 칸이 없어도 막는다", () => {
+    expect(conflictsWithHiddenField(field("새칸", { label: "매출 VAT 합계" }), [], isHiddenLike)).toBe(true);
+    expect(conflictsWithHiddenField(field("새칸", { label: "WEDLY 매출" }), [], isHiddenLike)).toBe(true);
+  });
+
+  it("숨긴 칸과 키가 같아도 막는다", () => {
+    expect(conflictsWithHiddenField(field("매출VAT제외", { label: "다른 이름" }), hidden, isHiddenLike)).toBe(true);
+  });
+
+  it("겹치지 않는 이름은 통과한다", () => {
+    expect(conflictsWithHiddenField(field("비고"), hidden, isHiddenLike)).toBe(false);
+    expect(conflictsWithHiddenField(field("수수료"), [], isHiddenLike)).toBe(false);
   });
 });

@@ -16,6 +16,18 @@ export function splitHiddenFields(
   return { visible, hidden };
 }
 
+// 새로 만들거나 이름을 바꾼 칸이 숨긴 칸과 이름·키가 겹치거나, 저장하면 다시 숨겨질 이름이면 true.
+// 관리자 눈에 안 보이는 같은 이름 칸이 하나 더 생기거나 만든 칸이 사라져 보이지 않게 막는다.
+export function conflictsWithHiddenField(
+  candidate: FieldDef,
+  hidden: HiddenFieldSlot[],
+  isHidden: (f: FieldDef) => boolean,
+): boolean {
+  const name = candidate.label.trim();
+  return isHidden({ ...candidate, label: name })
+    || hidden.some(({ field }) => field.key === candidate.key || field.label.trim() === name);
+}
+
 export function mergeHiddenFields(
   visible: FieldDef[],
   hidden: HiddenFieldSlot[],
