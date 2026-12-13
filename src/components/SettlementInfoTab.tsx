@@ -1860,7 +1860,7 @@ export default function SettlementInfoTab({
         </div>
         )}
         {/* 통합 탭 — 세부 섹션별 합계 행 (각 영역 카드 한 줄씩) */}
-        {isUnifiedTab && subSectionsSafe.length > 0 && (
+        {configLoaded && !fieldsLoading && isUnifiedTab && subSectionsSafe.length > 0 && (
           <div className="mt-4 pt-4 border-t border-wedly-bd/60 space-y-2">
             <p className="text-[11px] font-semibold text-wedly-muted uppercase tracking-wider">세부 섹션별 합계</p>
             {subSectionsSafe.map((sub) => {

@@ -67,6 +67,7 @@ describe("정산정보 탭 초기 로딩 표시", () => {
       ratioBaseLabel: "계약금",
       ratioFeeLabel: "컨설턴트 수수료",
       defaultScoreCards: DEFAULT_CARDS,
+      subSections: [{ id: "sec1", label: "세부영역1" }],
       readOnly: false,
     } as ComponentProps<typeof SettlementInfoTab>;
 
@@ -155,7 +156,7 @@ describe("정산정보 탭 초기 로딩 표시", () => {
 describe("회사 통합 카드(GovSubsidyPanel) 계약정보 — 계약금(부가세 포함) 표시", () => {
   it("계약정보 차수 카드에 계약금 × 1.1 이 읽기 전용으로 보이고, 계약금을 수정하면 저장 값에는 포함되지 않으며 화면은 즉시 갱신된다", async () => {
     const id = ++seq;
-    const savePolicyField = vi.fn(async () => {});
+    const savePolicyField = vi.fn<(...args: unknown[]) => Promise<void>>(async () => {});
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       const s = String(url);
       if (s.includes("/contract-fields")) return okJson(CONTRACT_FIELDS);
