@@ -227,8 +227,8 @@ type MountedPanelView = {
   rowsLoadFailed: boolean;
   onSaved: SectionPanelProps["onSaved"];
 };
-/** 첫 계약 줄이 rows 에 나타나길 기다리는 중인 금액 저장 하나. 확인되면 스스로 풀린다. */
-type OwnerWaiter = { panelScope: string; evaluate: () => void };
+/** 첫 계약 줄이 rows 에 나타나길 기다리는 중인 금액 저장 하나. 확인되면 스스로 풀린다. 범위는 save.panelScope 를 따라간다. */
+type OwnerWaiter = { save: PendingMergedTierSave; evaluate: () => void; fail: (message: string) => void };
 type CreatedOwnerObservation =
   | { status: "waiting" }
   | { status: "failed"; message: string }
@@ -245,9 +245,11 @@ const OWNER_DEADLINE_MESSAGE = "새로 만든 계약 줄을 20초 안에 확인�
 const OWNER_ROWS_FAILED_MESSAGE = "계약 정보를 불러오지 못해 새로 만든 계약 줄을 확인하지 못했습니다. 금액은 저장하지 않았습니다.";
 const OWNER_UNREADABLE_MESSAGE = "새로 만든 계약 줄의 수수료 기준을 확인하지 못해 금액을 저장하지 않았습니다.";
 const OWNER_POPULATED_MESSAGE = "새로 만든 계약 줄에 이미 다른 값이 저장되어 있어 금액을 저장하지 않았습니다.";
+const OWNER_UNSCOPED_LOST_MESSAGE = "업체 정보가 바뀌어 새로 만든 계약 줄을 확인하지 못했습니다. 금액은 저장하지 않았습니다.";
 
 /** 같은 고객(panelScope)·소유자 목록(순서까지)·컨테이너마다 하나인 이름 — 저장 잠금과 실패 기록이 함께 쓴다. */
 const scopeForOwners = (panelScope: string, ownerIds: readonly string[], key: string) => JSON.stringify([panelScope, ownerIds, key]);
+const saveScopeOf = (save: PendingMergedTierSave) => scopeForOwners(save.panelScope, save.scopeOwnerIds, save.key);
 
 /** 컨테이너가 아직 없거나 구조적으로 비어 있는가. 읽을 수 없는 비어 있지 않은 값은 비었다고 보지 않는다. */
 function isEmptyTierContainer(raw: unknown): boolean {
@@ -594,7 +596,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
   const ownerWaiters = new Set<OwnerWaiter>();
   const pokeOwnerWaiters = (panelScope: string) => {
     for (const waiter of [...ownerWaiters]) {
-      if (waiter.panelScope === panelScope) waiter.evaluate();
+      if (waiter.save.panelScope === panelScope) waiter.evaluate();
     }
   };
   // 지금 마운트된 것 중 정확히 이 논리 패널(panelScope)의 화면만 — 다른 회사의 화면은 세지 않는다.
@@ -625,20 +627,23 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
    * 기한은 이 요청이 가진 남은 시간(remainingMs)으로 센다. 정확히 같은 panelScope 의 패널이 하나라도 마운트된 동안만 타이머가 돌고,
    * 하나도 없으면 타이머를 끄고 남은 시간만 보관한다. 같은 패널이 다시 열리면 그 남은 시간으로 이어 간다.
    */
-  const awaitCreatedOwner = (scope: string, save: PendingMergedTierSave, ownerId: string, key: string): Promise<PolicyRow> => (
+  const awaitCreatedOwner = (save: PendingMergedTierSave, ownerId: string, key: string): Promise<PolicyRow> => (
     new Promise<PolicyRow>((resolve, reject) => {
       let settled = false;
       let remainingMs = OWNER_OBSERVATION_DEADLINE_MS;
       let startAt = 0;
       let timer: ReturnType<typeof setTimeout> | null = null;
       const waiter: OwnerWaiter = {
-        panelScope: save.panelScope,
+        save,
         evaluate: () => {
           if (settled) return;
           const observation = observeCreatedOwner(save.panelScope, ownerId, key);
           if (observation.status === "ready") settle(() => resolve(observation.row));
           else if (observation.status === "failed") settle(() => reject(new Error(observation.message)));
           else syncDeadline();
+        },
+        fail: (message: string) => {
+          settle(() => reject(new Error(message)));
         },
       };
       // 지금 마운트된 같은 panelScope 패널이 있는지에 맞춰 타이머를 켜거나 끈다. 이미 맞는 상태면 아무것도 하지 않는다.
@@ -669,7 +674,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       if (settled) return;
       // 받은 마운트가 없거나 onSaved 가 없으면 켜 둔 채 남는다 — 같은 패널이 다시 열릴 때 전달한다.
       save.refreshPending = true;
-      notifyTierSave({ scope, save, refresh: true });
+      notifyTierSave({ scope: saveScopeOf(save), save, refresh: true });
     })
   );
   const startContractCreation = (panelScope: string, primaryRow: Record<string, unknown>): ContractCreation => {
@@ -708,8 +713,10 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       // 이어 쓰는 사이 공유 범위로 옮겨 갔을 수 있다 — 받을 때의 범위가 아니라 지금 놓인 범위로 비우고 알린다.
       const scope = creation.scope;
       if (creation.users === 0 && retiredAnonScopes.has(scope)) {
-        retiredAnonScopes.delete(scope);
         if (contractCreations.get(scope) === creation) contractCreations.delete(scope);
+        if (![...pendingTierSaves.values()].some((save) => save.panelScope === scope)) {
+          retiredAnonScopes.delete(scope);
+        }
       }
       for (const listener of creationListeners) listener(scope);
     };
@@ -721,16 +728,42 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     }
   };
   /**
-   * 식별자가 없던 행이 식별자를 얻어 공유 범위로 옮겨 갈 때, 익명 범위에서 만들던(또는 만들었지만 목록에 아직 안 보이는) 첫 계약 줄을 새 범위로 옮긴다.
-   * 옮기지 않으면 다음 저장이 새 범위에서 계약을 한 번 더 만든다. 새 범위에 이미 다른 요청이 있으면 그쪽을 두고 건드리지 않는다.
+   * 식별자가 없던 행이 식별자를 얻어 공유 범위로 옮겨 갈 때, 익명 범위의 첫 계약 줄 만들기·진행 중인 차수/돈 저장·
+   * 대기자(save.panelScope 를 공유)·실패 기록을 함께 새 공유 범위로 옮긴다.
+   * 옮기지 않으면 돈 칸 대기자가 영영 멈춰 금액이 저장되지 않고, 계약 만들기 기록도 비워지지 않는다.
+   * 새 범위에 이미 같은 자리의 다른 요청이 있으면 그쪽을 두고 건드리지 않는다.
    */
-  const adoptAnonCreation = (anonScope: string, sharedScope: string) => {
+  const adoptAnonScope = (anonScope: string, sharedScope: string) => {
     const creation = contractCreations.get(anonScope);
-    if (!creation || contractCreations.has(sharedScope)) return;
-    contractCreations.delete(anonScope);
-    retiredAnonScopes.delete(anonScope);
-    creation.scope = sharedScope;
-    contractCreations.set(sharedScope, creation);
+    if (creation && !contractCreations.has(sharedScope)) {
+      contractCreations.delete(anonScope);
+      retiredAnonScopes.delete(anonScope);
+      creation.scope = sharedScope;
+      contractCreations.set(sharedScope, creation);
+    }
+    const failuresToMove = new Set<TierSaveFailure>();
+    for (const failure of tierSaveFailures.values()) {
+      if (failure.save.panelScope === anonScope) failuresToMove.add(failure);
+    }
+    for (const failure of failuresToMove) forgetTierFailure(failure);
+    const movedSaves = new Set<PendingMergedTierSave>();
+    for (const [oldScope, save] of [...pendingTierSaves]) {
+      if (save.panelScope !== anonScope) continue;
+      const nextScope = scopeForOwners(sharedScope, save.scopeOwnerIds, save.key);
+      if (pendingTierSaves.has(nextScope)) continue;
+      pendingTierSaves.delete(oldScope);
+      save.panelScope = sharedScope;
+      pendingTierSaves.set(nextScope, save);
+      movedSaves.add(save);
+    }
+    for (const failure of failuresToMove) {
+      if (!failure.save.finished && !movedSaves.has(failure.save)) {
+        recordTierFailure(failure.save, failure.message);
+        continue;
+      }
+      failure.save.panelScope = sharedScope;
+      recordTierFailure(failure.save, failure.message);
+    }
   };
   // 정확히 만들어진 그 줄이 rows 에 보이고 이어서 쓰는 요청이 없을 때만 그 항목을 비운다. 다른 줄이 보인다고 비우지 않는다.
   const retireObservedCreation = (panelScope: string, observedEntryIds: readonly string[]) => {
@@ -943,14 +976,28 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       : null;
     useEffect(() => {
       if (!activeAnonScope) return;
+      retiredAnonScopes.delete(activeAnonScope);
       return () => {
-        // 같은 행이 식별자를 얻은 것이면 만들던 계약을 새 범위로 이어 간다. 다른 행으로 바뀐 것이면 이어 가지 않는다.
+        // 같은 행이 식별자를 얻은 것이면 만들던 계약·진행 중 차수/돈 저장·대기자를 새 범위로 이어 간다. 다른 행으로 바뀐 것이면 이어 가지 않는다.
         const adoptTarget = adoptTargetRef.current;
         anonLabelsRef.current = [];
-        if (adoptTarget !== null) adoptAnonCreation(activeAnonScope, adoptTarget);
+        if (adoptTarget !== null) adoptAnonScope(activeAnonScope, adoptTarget);
+        // 옮겨 가지 못하고 남은 익명 범위의 대기자·완료 저장·실패 기록을 정리한다(이 익명 범위는 다시 열릴 수 없다).
+        for (const waiter of [...ownerWaiters]) {
+          if (waiter.save.panelScope === activeAnonScope) waiter.fail(OWNER_UNSCOPED_LOST_MESSAGE);
+        }
+        for (const [scope, save] of [...pendingTierSaves]) {
+          if (save.panelScope === activeAnonScope && save.finished) pendingTierSaves.delete(scope);
+        }
+        const staleFailures = new Set<TierSaveFailure>();
+        for (const failure of tierSaveFailures.values()) {
+          if (failure.save.panelScope === activeAnonScope) staleFailures.add(failure);
+        }
+        for (const failure of staleFailures) forgetTierFailure(failure);
+        const hasActivePending = [...pendingTierSaves.values()].some((save) => save.panelScope === activeAnonScope);
         const c = contractCreations.get(activeAnonScope);
         if (c && c.users === 0) contractCreations.delete(activeAnonScope);
-        else if (c) retiredAnonScopes.add(activeAnonScope);
+        if ((c && c.users > 0) || hasActivePending) retiredAnonScopes.add(activeAnonScope);
       };
     }, [activeAnonScope]);
 
@@ -1165,13 +1212,14 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     }, [panelScope]);
     useEffect(() => {
       // 다시 읽기 요청을 받은 것으로 먼저 표시한 뒤 부른다(다시 그려져도 반복하지 않게).
-      const requestRefresh = (scope: string, save: PendingMergedTierSave) => {
+      const requestRefresh = (save: PendingMergedTierSave) => {
         save.refreshPending = false;
         void Promise.resolve().then(() => onSaved?.()).catch((e) => {
           // 늦은 재조회 실패가 같은 범위의 새 저장을 초기화하지 않는다.
-          if (pendingTierSaves.get(scope) !== save) return;
+          const currentScope = saveScopeOf(save);
+          if (pendingTierSaves.get(currentScope) !== save) return;
           notifyTierSave({
-            scope, save, reset: true,
+            scope: currentScope, save, reset: true,
             refreshError: e instanceof Error ? e.message : "",
           });
         });
@@ -1197,23 +1245,34 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
         // 옛 인스턴스의 응답도 현재 마운트의 관측과 대조한다. unmount 때 구독은 제거한다.
         releaseObservedTierSaves();
         // 요청할 수 있는 마운트(onSaved 가 있는 쪽)만 신호를 받는다.
-        if (notice.refresh && onSaved) requestRefresh(notice.scope, notice.save);
+        if (notice.refresh && onSaved) requestRefresh(notice.save);
       };
       tierSaveListeners.add(listener);
       // 패널이 닫힌 사이 성공한 저장(또는 첫 계약 줄을 기다리는 저장)은 다시 읽기 요청을 받을 마운트가 없었다 — 같은 회사로 다시 열린 이 마운트가 한 번 대신 요청한다.
       // 이 신호는 다시 읽기 요청일 뿐이다 — 저장 잠금은 위 관측(releaseObservedTierSaves)이 실제 저장값을 볼 때에만 푼다.
       // onSaved 가 없는 마운트는 받은 것으로 치지 않는다.
       if (onSaved) {
-        for (const [scope, save] of pendingTierSaves) {
-          if (save.panelScope === panelScope && save.refreshPending) requestRefresh(scope, save);
+        for (const save of pendingTierSaves.values()) {
+          if (save.panelScope === panelScope && save.refreshPending) requestRefresh(save);
         }
       }
-      // 그리고 구독하는 사이에 끝난 실패도 놓치지 않는다 — 이 고객의 실패 기록이 있으면 한 번 더 그려 읽는다(읽기만, 요청은 없다).
-      for (const failure of tierSaveFailures.values()) {
-        if (failure.save.panelScope !== panelScope) continue;
-        setTierSaveStates((prev) => ({ ...prev }));
-        break;
+      // 익명 범위에서 옮겨 온 진행 중 저장이나 구독 사이에 끝난 실패를 놓치지 않게 한 번 더 그려 읽는다(읽기만, 요청은 없다).
+      let needsSync = false;
+      for (const save of pendingTierSaves.values()) {
+        if (save.panelScope === panelScope) {
+          needsSync = true;
+          break;
+        }
       }
+      if (!needsSync) {
+        for (const failure of tierSaveFailures.values()) {
+          if (failure.save.panelScope === panelScope) {
+            needsSync = true;
+            break;
+          }
+        }
+      }
+      if (needsSync) setTierSaveStates((prev) => ({ ...prev }));
       return () => { tierSaveListeners.delete(listener); };
     }, [panelScope, onSaved, releaseObservedTierSaves]);
     // 부모가 실제 받은 저장본만 기록한다. 새 자료가 원격 성공보다 먼저 와도 성공 뒤에 대조할 수 있다.
@@ -1282,7 +1341,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
           }
           // 금액 칸의 첫 저장은 만들어진 id 만으로 보내지 않는다. 그 줄이 rows 에 실제로 나타나 수수료 표시를 읽은 뒤에만
           // 아래 기존 소유자 경로(bindGovFeeEdit)로 이어 간다. 확인하지 못하면 세 인자 저장으로 낮추지 않고 실패한다.
-          const target = await awaitCreatedOwner(scope, pendingSave, id, key);
+          const target = await awaitCreatedOwner(pendingSave, id, key);
           // 이제부터 소유자는 방금 읽은 이 줄 하나다 — 합친 다른 줄은 검증도, 저장도 하지 않는다.
           owners = [target.entryId];
           bindRows = [target];
@@ -1353,8 +1412,9 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
         for (const [ownerId, ownerSave] of pendingSave.owners) {
           if (!ownerSave.succeeded) pendingSave.owners.delete(ownerId);
         }
-        if (pendingTierSaves.get(scope) === pendingSave) notifyTierSave({
-          scope, save: pendingSave, reset: true,
+        const currentScope = saveScopeOf(pendingSave);
+        if (pendingTierSaves.get(currentScope) === pendingSave && !retiredAnonScopes.has(pendingSave.panelScope)) notifyTierSave({
+          scope: currentScope, save: pendingSave, reset: true,
           error: `${e instanceof Error ? e.message : "저장에 실패했습니다."} 저장된 값을 다시 불러옵니다. 확인한 뒤 다시 수정해 주세요.`,
         });
       } finally {
@@ -1364,13 +1424,24 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
           pendingSave.finished = true;
           // 응답을 받은 옛 마운트 대신 현재 구독자가 현재 rows와 대조하고 재조회한다.
           // 구독자가 없으면(패널이 닫힘) refreshPending 이 남아 같은 패널이 다시 열릴 때 전달된다.
-          if (pendingTierSaves.get(scope) === pendingSave) {
-            pendingSave.refreshPending = refresh;
-            notifyTierSave({ scope, save: pendingSave, refresh });
+          // 그사이 익명 범위가 옮겨 갔을 수 있어 처음 범위가 아니라 지금 놓인 범위(saveScopeOf)로 알린다.
+          const currentScope = saveScopeOf(pendingSave);
+          if (pendingTierSaves.get(currentScope) === pendingSave) {
+            if (retiredAnonScopes.has(pendingSave.panelScope)) {
+              pendingTierSaves.delete(currentScope);
+            } else {
+              pendingSave.refreshPending = refresh;
+              notifyTierSave({ scope: currentScope, save: pendingSave, refresh });
+            }
           }
         } finally {
           // 이 저장이 쓰던 새 줄 id 는 마지막에 놓는다 — 위 알림이 모두 끝난 뒤에야 만들기 결과를 비울 수 있다.
           releaseOwner();
+          if (retiredAnonScopes.has(pendingSave.panelScope)
+            && !contractCreations.has(pendingSave.panelScope)
+            && ![...pendingTierSaves.values()].some((save) => save.panelScope === pendingSave.panelScope)) {
+            retiredAnonScopes.delete(pendingSave.panelScope);
+          }
         }
       }
     }

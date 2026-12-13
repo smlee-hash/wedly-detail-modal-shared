@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { FieldDef } from "@wedly/ui-shared";
-import { splitHiddenFields, mergeHiddenFields, conflictsWithHiddenField } from "./hidden-fields-merge";
+import { splitHiddenFields, mergeHiddenFields, conflictsWithHiddenField, hiddenFieldConflictKind } from "./hidden-fields-merge";
 
 function field(key: string, extra: Partial<FieldDef> = {}): FieldDef {
   return { key, label: key, type: "text", ...extra };
@@ -166,5 +166,13 @@ describe("conflictsWithHiddenField — 숨긴 칸과 겹치는 새 이름 막기
   it("겹치지 않는 이름은 통과한다", () => {
     expect(conflictsWithHiddenField(field("비고"), hidden, isHiddenLike)).toBe(false);
     expect(conflictsWithHiddenField(field("수수료"), [], isHiddenLike)).toBe(false);
+  });
+
+  it("hiddenFieldConflictKind 는 실제 숨긴 칸과의 겹침(overlap)과 숨겨지는 이름 규칙(hidden-name)을 구분한다", () => {
+    expect(hiddenFieldConflictKind(field("새칸", { label: "WEDLY 매출(VAT포함)" }), hidden, isHiddenLike)).toBe("overlap");
+    expect(hiddenFieldConflictKind(field("매출VAT제외", { label: "다른 이름" }), hidden, isHiddenLike)).toBe("overlap");
+    expect(hiddenFieldConflictKind(field("새칸", { label: "매출 VAT 합계" }), hidden, isHiddenLike)).toBe("hidden-name");
+    expect(hiddenFieldConflictKind(field("새칸", { label: "WEDLY 매출" }), [], isHiddenLike)).toBe("hidden-name");
+    expect(hiddenFieldConflictKind(field("비고"), hidden, isHiddenLike)).toBeNull();
   });
 });
