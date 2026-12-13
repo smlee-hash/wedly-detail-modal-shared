@@ -7,7 +7,8 @@ import type { FieldDef } from "@wedly/ui-shared";
 import SettlementInfoTab from "./SettlementInfoTab";
 
 const props = { storagePrefix: "contract", ensureFirstTier: true, addButtonSuffixOverride: "계약", fieldsApiPath: "/hidden-fields", configApiPath: "/hidden-config", ratioBaseKey: "base", ratioFeeKey: "fee", ratioBaseLabel: "계약금", ratioFeeLabel: "수수료", defaultScoreCards: [] };
-const BLOCKED = "이 이름은 쓸 수 없습니다. 화면에 보이지 않는 WEDLY 매출 칸과 겹칩니다. 다른 이름을 입력해 주세요.";
+const BLOCKED_OVERLAP = "이 이름은 쓸 수 없습니다. 화면에 보이지 않는 WEDLY 매출 칸과 겹칩니다. 다른 이름을 입력해 주세요.";
+const BLOCKED_HIDDEN_NAME = "이 이름은 쓸 수 없습니다. WEDLY 매출·매출…VAT 이름은 이 화면에서 숨겨지는 이름이라 쓸 수 없습니다. 다른 이름을 입력해 주세요.";
 
 describe("정산 탭 — 숨긴 WEDLY 매출 칸과 겹치는 칸 막기", () => {
   let container: HTMLDivElement;
@@ -78,17 +79,18 @@ describe("정산 탭 — 숨긴 WEDLY 매출 칸과 겹치는 칸 막기", () =>
     await openAdd("WEDLY 매출(VAT포함)");
     await click(button("확인"));
     expect(puts).toEqual([]);
-    expect(alertText()).toContain(BLOCKED);
+    expect(alertText()).toContain(BLOCKED_OVERLAP);
     // 창은 열린 채 입력한 이름이 그대로 남아 고칠 수 있다.
     expect(nameInput()?.value).toBe("WEDLY 매출(VAT포함)");
   });
 
-  it("저장하면 다시 숨겨질 「매출…VAT」 이름도 막는다", async () => {
+  it("저장하면 다시 숨겨질 「매출…VAT」 이름은 숨겨지는 이름이라 못 쓴다는 이유를 바로 말한다(숨긴 칸이 없어도 동일)", async () => {
+    fields = [{ key: "비고", label: "비고", type: "text" }];
     await render();
     await openAdd("매출 VAT 합계");
     await click(button("확인"));
     expect(puts).toEqual([]);
-    expect(alertText()).toContain(BLOCKED);
+    expect(alertText()).toContain(BLOCKED_HIDDEN_NAME);
   });
 
   it("이름을 고치면 안내가 사라지고, 겹치지 않는 이름은 그대로 저장된다", async () => {
@@ -96,7 +98,7 @@ describe("정산 탭 — 숨긴 WEDLY 매출 칸과 겹치는 칸 막기", () =>
     await openAdd("WEDLY 매출(VAT포함)");
     await click(button("확인"));
     await type(nameInput(), "정산메모");
-    expect(alertText()).not.toContain(BLOCKED);
+    expect(alertText()).not.toContain(BLOCKED_OVERLAP);
     await click(button("확인"));
     expect(puts).toHaveLength(1);
     const saved = puts[0].fields;
@@ -105,11 +107,16 @@ describe("정산 탭 — 숨긴 WEDLY 매출 칸과 겹치는 칸 막기", () =>
     expect(saved.at(-1)?.label).toBe("정산메모");
   });
 
-  it("보이는 칸의 이름을 숨긴 칸 이름으로 바꾸면 저장하지 않는다", async () => {
+  it("보이는 칸의 이름을 숨긴 칸 이름으로 바꾸면 겹침 이유를, 숨겨지는 이름으로 바꾸면 숨겨짐 이유를 보인다", async () => {
     await render();
     await openRename("비고", "WEDLY 매출(VAT포함)");
     await click(button("확인"));
     expect(puts).toEqual([]);
-    expect(alertText()).toContain(BLOCKED);
+    expect(alertText()).toContain(BLOCKED_OVERLAP);
+
+    await type(nameInput(), "매출 VAT 합계");
+    await click(button("확인"));
+    expect(puts).toEqual([]);
+    expect(alertText()).toContain(BLOCKED_HIDDEN_NAME);
   });
 });

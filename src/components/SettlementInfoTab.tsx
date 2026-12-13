@@ -59,7 +59,7 @@ import { buildCondTargets } from "./cond-targets-helpers";
 import { typeChangeNeedsSave } from "./type-change-save";
 import { applyFeeInputEdit, feeFieldHint, feeMismatchDiff, feeMismatchMessage, isFeeInputCard, isFeeInputKey, isFeeManual } from "./fee-input-rules";
 import { appendFieldOption, setFieldOptionColorDef } from "./field-option-append";
-import { splitHiddenFields, mergeHiddenFields, conflictsWithHiddenField } from "./hidden-fields-merge";
+import { splitHiddenFields, mergeHiddenFields, hiddenFieldConflictKind } from "./hidden-fields-merge";
 import { FeeBasisNote, feeBasisNoteOf, type FeeBasisNoteResult } from "./fee-basis-display";
 import { splitVatLabel } from "./vat-label";
 import {
@@ -99,7 +99,10 @@ const isHiddenRevenueField = (f: FieldDef) =>
   REVENUE_KEYS_TO_HIDE.includes(f.key) ||
   /WEDLY\s*매출/i.test(f.label) ||
   /매출.*VAT/.test(f.label);
-const HIDDEN_LABEL_ERROR = "이 이름은 쓸 수 없습니다. 화면에 보이지 않는 WEDLY 매출 칸과 겹칩니다. 다른 이름을 입력해 주세요.";
+const HIDDEN_OVERLAP_ERROR = "이 이름은 쓸 수 없습니다. 화면에 보이지 않는 WEDLY 매출 칸과 겹칩니다. 다른 이름을 입력해 주세요.";
+const HIDDEN_NAME_ERROR = "이 이름은 쓸 수 없습니다. WEDLY 매출·매출…VAT 이름은 이 화면에서 숨겨지는 이름이라 쓸 수 없습니다. 다른 이름을 입력해 주세요.";
+const hiddenLabelErrorFor = (kind: "overlap" | "hidden-name") =>
+  kind === "overlap" ? HIDDEN_OVERLAP_ERROR : HIDDEN_NAME_ERROR;
 
 // 조건 편집 초안 타입 — 규칙별 조건 절 목록(clauses) + 묶음(combine) + 식.
 type DraftClause = { leftKey: string; right: ConditionCompare; op: ConditionOp };
@@ -1090,8 +1093,9 @@ export default function SettlementInfoTab({
     if (fieldEditModal.mode === "add") {
       const label = draftLabel.trim();
       if (!label) return;
-      if (conflictsWithHiddenField({ key: generateFieldKey(label, keyPool), label, type: draftType }, hiddenFieldsRef.current, isHiddenRevenueField)) {
-        setLabelError(HIDDEN_LABEL_ERROR);
+      const hiddenConflict = hiddenFieldConflictKind({ key: generateFieldKey(label, keyPool), label, type: draftType }, hiddenFieldsRef.current, isHiddenRevenueField);
+      if (hiddenConflict) {
+        setLabelError(hiddenLabelErrorFor(hiddenConflict));
         return;
       }
       let newField: FieldDef;
@@ -1129,8 +1133,11 @@ export default function SettlementInfoTab({
       const label = draftLabel.trim();
       if (!label || label === fieldEditModal.label) { setFieldEditModal(null); return; }
       const cur = fields.find((f) => f.key === fieldEditModal.key);
-      if (cur && conflictsWithHiddenField({ ...cur, label }, hiddenFieldsRef.current, isHiddenRevenueField)) {
-        setLabelError(HIDDEN_LABEL_ERROR);
+      const hiddenConflict = cur
+        ? hiddenFieldConflictKind({ ...cur, label }, hiddenFieldsRef.current, isHiddenRevenueField)
+        : null;
+      if (hiddenConflict) {
+        setLabelError(hiddenLabelErrorFor(hiddenConflict));
         return;
       }
       const next = fields.map((f) => f.key === fieldEditModal.key ? { ...f, label } : f);
