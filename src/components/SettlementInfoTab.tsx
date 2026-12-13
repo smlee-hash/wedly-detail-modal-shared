@@ -63,6 +63,13 @@ import { splitHiddenFields, mergeHiddenFields, hiddenFieldConflictKind } from ".
 import { FeeBasisNote, feeBasisNoteOf, type FeeBasisNoteResult } from "./fee-basis-display";
 import { splitVatLabel } from "./vat-label";
 import {
+  CONTRACT_AMOUNT_TIER_KEY,
+  CONTRACT_VAT_TIER_DESC,
+  CONTRACT_VAT_TIER_KEY,
+  contractAmountIncludingVat,
+  withContractVatDisplayLayout,
+} from "./contract-vat-display";
+import {
   loadSettlementTiers,
   isUnsavedFirstTierDraft,
   afterLastTierRemoved,
@@ -136,14 +143,37 @@ function loadConditionalDraft(cond: FieldDef["conditional"]): DraftConditional |
 //    ERP 처럼 한 화면에서(새로고침 없이 분야 이동) 서로 다른 경로를 쓰는 앱은, 캐시를 하나로만 두면
 //    먼저 연 분야의 설정이 나중에 연 다른 분야에 잘못 적용된다(합계 카드 기준 칸이 뒤바뀜).
 const _configPromiseByPath = new Map<string, Promise<unknown>>();
+const _configResolvedByPath = new Map<string, unknown>();
 function fetchConfigCached(configApiPath: string, forceRefresh = false): Promise<unknown> {
   if (forceRefresh || !_configPromiseByPath.has(configApiPath)) {
-    _configPromiseByPath.set(
-      configApiPath,
-      fetch(configApiPath).then((r) => r.json()).catch(() => null),
-    );
+    const promise = fetch(configApiPath)
+      .then((r) => r.json())
+      .catch(() => null)
+      .then((data) => {
+        _configResolvedByPath.set(configApiPath, data);
+        return data;
+      });
+    _configPromiseByPath.set(configApiPath, promise);
   }
   return _configPromiseByPath.get(configApiPath)!;
+}
+
+function resolveScoreCardsFromConfig(
+  raw: unknown,
+  cardsKey: string,
+  fallbackCards: ScoreCardDef[],
+): ScoreCardDef[] {
+  const j = raw as { data?: Record<string, unknown> } | null;
+  const parsed = parseScoreCards(j?.data?.[cardsKey]);
+  if (parsed && parsed.length > 0) return parsed;
+  const erpL = j?.data?.erpSettlementCardLabels as Record<string, unknown> | undefined;
+  if (erpL && typeof erpL === "object") {
+    return fallbackCards.map((c) => {
+      const labelFromErp = erpL[c.id];
+      return typeof labelFromErp === "string" && labelFromErp.trim() ? { ...c, label: labelFromErp } : c;
+    });
+  }
+  return fallbackCards;
 }
 
 function fmtCurrency(n: number | null): string {
@@ -259,6 +289,7 @@ export default function SettlementInfoTab({
   multiPersonSelectKeys,
   tierNotice,
   readOnlyFieldKeys,
+  showContractVatIncluded = false,
 }: {
   rawValue: unknown;
   row?: RowData | null;
@@ -355,14 +386,19 @@ export default function SettlementInfoTab({
   tierNotice?: (tier: TierData, index: number) => string | null;
   /** 이 앱에서 읽기만 되는 차수 칸의 키(예: 하이브의 수수료 3칸). 카드 전체는 그대로 편집 가능하고 이 칸들만 잠근다. */
   readOnlyFieldKeys?: readonly string[];
+  /** 정부지원금 계약정보 차수 카드에서 「계약금(부가세 포함)」(계약금 × 1.1, 저장 안 함)을 표시할지(NO.625). */
+  showContractVatIncluded?: boolean;
 }) {
   const readOnly = readOnlyProp || saveInProgress;
   // 현재 경로에서 한 번이라도 성공한 칸 정의만 저장에 쓴다. 같은 경로의 갱신 실패는 기존 정의를 유지한다.
   const [fieldsLoadedPath, setFieldsLoadedPath] = useState<string | null>(null);
+  const [fieldsFailedPath, setFieldsFailedPath] = useState<string | null>(null);
   const fieldsLoadedPathRef = useRef<string | null>(null);
   const currentFieldsPathRef = useRef(fieldsApiPath);
   currentFieldsPathRef.current = fieldsApiPath;
   const fieldsLoaded = fieldsLoadedPath === fieldsApiPath;
+  const fieldsLoadFailed = !fieldsLoaded && fieldsFailedPath === fieldsApiPath;
+  const fieldsLoading = !fieldsLoaded && !fieldsLoadFailed;
   // 단계 A2 + B (구조 개선) — 세부 섹션을 탭 형태로 표시.
   //   subSections 가 비어 있으면 옛 동작 그대로 (탭 줄 안 보임)
   //   1개 이상이면 "통합" + 각 세부 섹션 탭 줄. 활성 탭만 본문 노출.
@@ -480,13 +516,25 @@ export default function SettlementInfoTab({
   // 예: [3,2,1] = 첫 줄 3칸, 둘째 줄 2칸, 셋째 줄 1칸. 칸은 위에서부터 순서대로 채우고, 남는 칸은 한 줄 1칸씩.
   const rowLayoutKey = `${storagePrefix}RowLayout`;
   const [rowLayout, setRowLayout] = useState<number[]>([]);
-  // 스코어카드 정의 — 하이브 자체 저장이 있으면 그걸 우선, 없으면 ERP 값/기본값 fallback
-  const [scoreCards, setScoreCards] = useState<ScoreCardDef[]>(
-    (storagePrefix === "settlement" || seedDefaultCardsForAllPrefixes) ? defaultScoreCards : []
+  const fallbackScoreCards = useMemo(
+    () => ((storagePrefix === "settlement" || seedDefaultCardsForAllPrefixes) ? defaultScoreCards : []),
+    [storagePrefix, seedDefaultCardsForAllPrefixes, defaultScoreCards],
+  );
+  // 스코어카드 정의 — 저장된 설정을 불러온 뒤에만 노출(불러오는 1~2초 동안 기본 카드 이름이 번쩍이는 현상 방지)
+  const [configLoadedPath, setConfigLoadedPath] = useState<string | null>(
+    () => (_configResolvedByPath.has(configApiPath) ? configApiPath : null),
+  );
+  const configLoaded = configLoadedPath === configApiPath;
+  const [scoreCards, setScoreCards] = useState<ScoreCardDef[]>(() =>
+    _configResolvedByPath.has(configApiPath)
+      ? resolveScoreCardsFromConfig(_configResolvedByPath.get(configApiPath), cardsKey, fallbackScoreCards)
+      : fallbackScoreCards,
   );
   const [editCards, setEditCards] = useState(false);
   useEffect(() => {
+    let cancelled = false;
     const apply = (raw: unknown) => {
+      if (cancelled) return;
       const j = raw as { data?: Record<string, unknown> } | null;
       // 1) hive-config 의 cardsKey (settlementCards / contractCards / refundCards) 가 있으면 최우선
       const localCards = j?.data?.[cardsKey];
@@ -539,7 +587,15 @@ export default function SettlementInfoTab({
       }
     };
 
-    fetchConfigCached(configApiPath).then(apply).catch(() => { /* 기본값 유지 */ });
+    fetchConfigCached(configApiPath)
+      .then((raw) => {
+        if (cancelled) return;
+        apply(raw);
+        setConfigLoadedPath(configApiPath);
+      })
+      .catch(() => {
+        if (!cancelled) setConfigLoadedPath(configApiPath);
+      });
 
     // 1분마다 자동 새로고침 — ERP 관리자가 바꾼 값을 사용자가 새로고침 없이 받아봄
     const interval = setInterval(() => {
@@ -555,6 +611,7 @@ export default function SettlementInfoTab({
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
     return () => {
+      cancelled = true;
       clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
@@ -658,10 +715,21 @@ export default function SettlementInfoTab({
             );
             fieldsLoadedPathRef.current = fieldsApiPath;
             setFieldsLoadedPath(fieldsApiPath);
+            setFieldsFailedPath(null);
+          } else if (fieldsLoadedPathRef.current !== fieldsApiPath) {
+            setFieldsFailedPath(fieldsApiPath);
           }
         })
-        .catch(() => { /* 같은 경로에서 성공한 정의만 유지한다. 실패는 읽기 성공이 아니다. */ });
+        .catch(() => {
+          /* 같은 경로에서 성공한 정의만 유지한다. 실패는 읽기 성공이 아니다. */
+          if (!cancelled && fieldsLoadedPathRef.current !== fieldsApiPath) {
+            setFieldsFailedPath(fieldsApiPath);
+          }
+        });
     };
+    if (fieldsLoadedPathRef.current !== fieldsApiPath) {
+      setFieldsFailedPath((prev) => (prev === fieldsApiPath ? null : prev));
+    }
     loadFields(true);
     const interval = setInterval(() => loadFields(false), 60000);
     const onVisible = () => { if (document.visibilityState === "visible") loadFields(false); };
@@ -1736,7 +1804,11 @@ export default function SettlementInfoTab({
         <div className="flex items-center justify-between mb-3">
           <p className="text-[12px] font-semibold text-wedly-muted uppercase tracking-wider">{activeSubLabel}</p>
           <div className="flex items-center gap-2">
-            <p className="text-[11px] text-wedly-muted">{tiersInActive.length}개 차수 · {scoreCards.length}개 카드</p>
+            <p className="text-[11px] text-wedly-muted">
+              {(!configLoaded || fieldsLoading)
+                ? `${tiersInActive.length}개 차수 · 불러오는 중…`
+                : `${tiersInActive.length}개 차수 · ${scoreCards.length}개 카드`}
+            </p>
             {/* 통합 편집 버튼 (카드 편집 + 컬럼 편집을 한 번에 ON/OFF) — 전체 합계 카드 머리에 배치 */}
             {(canEditCards || canEditColumns) && (
               <button
@@ -1756,6 +1828,11 @@ export default function SettlementInfoTab({
             )}
           </div>
         </div>
+        {(!configLoaded || fieldsLoading) ? (
+          <div role="status" className="py-6 text-center text-[12px] text-wedly-muted">
+            합계 카드를 불러오는 중입니다…
+          </div>
+        ) : (
         <div className={`grid gap-3 ${scoreCards.length <= 2 ? "grid-cols-1 md:grid-cols-2" : scoreCards.length === 3 ? "grid-cols-2 md:grid-cols-3" : "grid-cols-2 md:grid-cols-4"}`}>
           {scoreCards.map((card) => {
             const colors = SCORECARD_COLOR_CLASSES[card.color];
@@ -1781,8 +1858,9 @@ export default function SettlementInfoTab({
             </div>
           )}
         </div>
+        )}
         {/* 통합 탭 — 세부 섹션별 합계 행 (각 영역 카드 한 줄씩) */}
-        {isUnifiedTab && subSectionsSafe.length > 0 && (
+        {configLoaded && !fieldsLoading && isUnifiedTab && subSectionsSafe.length > 0 && (
           <div className="mt-4 pt-4 border-t border-wedly-bd/60 space-y-2">
             <p className="text-[11px] font-semibold text-wedly-muted uppercase tracking-wider">세부 섹션별 합계</p>
             {subSectionsSafe.map((sub) => {
@@ -2313,6 +2391,9 @@ export default function SettlementInfoTab({
             multiPersonSelectKeys={multiPersonSelectKeys}
             notice={tierNotice?.(tier, idx) ?? null}
             readOnlyFieldKeys={readOnlyFieldKeys}
+            fieldsLoading={fieldsLoading}
+            fieldsLoadFailed={fieldsLoadFailed}
+            showContractVatIncluded={showContractVatIncluded}
           />
         );
 
@@ -3103,7 +3184,7 @@ function groupFieldsByRowLayout<T>(items: T[], rowLayout: number[]): { cols: 1 |
 
 function TierCard({
   tier, fields, index, canRemove, readOnly, autoFeeKey, autoRevenueVatKey, autoRevenueNetKey, successKey, onChange, onLabelChange, onRemove,
-  tierSuffix, onTierSuffixChange, rowLayout = [], conditionValues, feeContext = LEGACY_FEE_CONTEXT, allowOverride = false, onOverrideChange, renderTierBadge, tierIdDuplicated, onAddFieldOption, onSetFieldOptionColor, colorFamilies, savedBasisVersion, multiPersonSelectKeys, notice = null, readOnlyFieldKeys,
+  tierSuffix, onTierSuffixChange, rowLayout = [], conditionValues, feeContext = LEGACY_FEE_CONTEXT, allowOverride = false, onOverrideChange, renderTierBadge, tierIdDuplicated, onAddFieldOption, onSetFieldOptionColor, colorFamilies, savedBasisVersion, multiPersonSelectKeys, notice = null, readOnlyFieldKeys, fieldsLoading = false, fieldsLoadFailed = false, showContractVatIncluded = false,
 }: {
   tier: TierData;
   fields: FieldDef[];
@@ -3145,6 +3226,12 @@ function TierCard({
   notice?: string | null;
   /** SettlementInfoTab 의 같은 이름 prop — 이 키의 칸만 읽기 전용으로 그린다. */
   readOnlyFieldKeys?: readonly string[];
+  /** 칸 정의를 처음 불러오는 중인가. */
+  fieldsLoading?: boolean;
+  /** 칸 정의를 아직 한 번도 못 불러왔고 요청이 실패했는가. */
+  fieldsLoadFailed?: boolean;
+  /** 계약금 바로 뒤에 「계약금(부가세 포함)」(계약금 × 1.1, 표시 전용)을 보일지. */
+  showContractVatIncluded?: boolean;
 }) {
   const [open, setOpen] = useState(true);
   // 수수료·부가세·총 수수료 입력 칸이 있는 카드 — 출처 표시와 합계 불일치 경고를 보인다.
@@ -3183,6 +3270,10 @@ function TierCard({
     () => visibleTierLayout(fields, rowLayout, (f) => tierFieldHidden(f)
       || tierFieldHiddenByZeroValue(f, zeroHiddenFieldValue(f, tier, fields, feeContext, conditionValues ?? undefined))),
     [fields, rowLayout, tier, feeContext, conditionValues],
+  );
+  const displayed = useMemo(
+    () => withContractVatDisplayLayout(visible, showContractVatIncluded, rowLayout.length === 0),
+    [visible, showContractVatIncluded, rowLayout.length],
   );
 
   return (
@@ -3246,19 +3337,42 @@ function TierCard({
       {/* 차수 카드 칸 배치 — 줄별 칸 수(rowLayout)대로 가로 묶음. 위에서부터 채우고, 남는 칸은 한 줄 1칸씩. */}
       {/* 칸이 전부 숨김이면 몸통 자체를 그리지 않는다 — 안 그러면 제목 아래 빈 여백만 남는다.
           (칸이 진짜로 0개인 경우와는 다르다. 그때는 아래 안내를 띄운다.) */}
-      {open && !(fields.length > 0 && visible.fields.length === 0) && (
+      {open && !(!fieldsLoading && !fieldsLoadFailed && fields.length > 0 && displayed.fields.length === 0) && (
         <div className="p-3 space-y-2">
-          {fields.length === 0 ? (
+          {fieldsLoading ? (
+            <div role="status" className="px-4 py-6 text-center text-[12px] text-wedly-muted">
+              칸을 불러오는 중입니다…
+            </div>
+          ) : fieldsLoadFailed ? (
+            <div role="alert" className="px-4 py-6 text-center text-[12px] text-wedly-red-ink">
+              칸 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.
+            </div>
+          ) : fields.length === 0 ? (
             <div className="px-4 py-6 text-center text-[12px] text-wedly-muted">
               컬럼이 없습니다. 위의 &quot;컬럼 편집&quot;에서 추가하세요.
             </div>
           ) : (
-            groupFieldsByRowLayout(visible.fields, visible.rowLayout).map((grp, gi) => (
+            groupFieldsByRowLayout(displayed.fields, displayed.rowLayout).map((grp, gi) => (
               <div
                 key={gi}
                 className={`grid ${grp.cols === 3 ? "grid-cols-3" : grp.cols === 2 ? "grid-cols-2" : "grid-cols-1"} gap-2`}
               >
                 {grp.items.map((f) => {
+                  const isContractVatDisplay = showContractVatIncluded && f.key === CONTRACT_VAT_TIER_KEY;
+                  if (isContractVatDisplay) {
+                    return (
+                      <FieldRow
+                        key={JSON.stringify([tier.id, f.key, "vat-display"])}
+                        label={f.label}
+                        description={CONTRACT_VAT_TIER_DESC}
+                        type="number"
+                        value={contractAmountIncludingVat(tier[CONTRACT_AMOUNT_TIER_KEY])}
+                        readOnly
+                        isAuto
+                        onChange={() => {}}
+                      />
+                    );
+                  }
                   const isFormula = f.type === "formula";
                   const isDateFormula = isFormula && f.formulaResult === "date";
                   // 이 칸만 잠그라는 표시(앱별 정책)가 붙어 있으면 탭 전체 잠금과 같게 취급한다.
