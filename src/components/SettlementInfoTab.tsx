@@ -96,6 +96,10 @@ import {
 type RowData = Record<string, string | number | boolean | null>;
 // FeeUnresolved: 서버 수수료 칸이 풀리지 않은 차수가 끼어 있어 부분합을 만들지 않는다는 뜻 — 숫자가 아니라 카드에는 '-'.
 type SummaryValue = number | FormulaBlock | FeeUnresolved;
+// 서버가 정산 기준표로 판정해 「확인 필요」로 남긴 막힘(기준표 행 없음·담당 컨설턴트 확인 등). 합계 카드는 이 차수만 빼고 더한다.
+//   조건 충돌 같은 설정 막힘과 서버 칸 미해결(FeeUnresolved)은 값을 믿을 수 없으니 종전처럼 합계를 막는다.
+const isCheckTierBlock = (value: unknown): value is Extract<FormulaBlock, { kind: "basis" }> =>
+  !!value && typeof value === "object" && (value as { kind?: unknown }).kind === "basis";
 
 // 아직 불러온 저장본이 없을 때의 빈 기록 — 바꾸지 않고 통째로 갈아끼우기만 한다.
 const NO_TIER_SHAPES: TierPersistedShapes = new Map();
@@ -1526,32 +1530,37 @@ export default function SettlementInfoTab({
   // 한 카드의 값 계산 — sum(plus) - sum(minus). 원본 숫자 그대로 합산.
   // (percent 변환은 직접 수식 unit=column 분기에서만 적용해 합산/차감 회귀 차단)
   // ★ 세부 섹션 인식 — 인자 없으면 옛 동작(전체), 있으면 그 영역만.
-  const sumColumnIn = useCallback((k: string, subId?: string): SummaryValue => {
-    const target = tiersInSubSection(subId);
-    // 수식 컬럼은 저장값이 없으므로 차수마다 계산해서 합산.
+  // 한 차수의 한 칸이 합계에 보탤 값 — 숫자, 확인 필요(막힘)면 FormulaBlock, 서버 칸 정보를 못 받았으면 FeeUnresolved.
+  //   서버가 정한 수수료 칸(또는 그 칸에 기대는 수식)은 화면 칸과 같은 선택값으로, 수식 칸은 차수마다 계산한 값으로 본다.
+  //   막힘 없는 일반 null 은 종전처럼 0(합산에서 제외)이다.
+  const tierColumnValue = useCallback((k: string, t: TierData): number | FormulaBlock | FeeUnresolved => {
     const field = fields.find((f) => f.key === k);
+    const fee = field ? addFeeSelection(0, feeContextFor(t).select(field)) : null;
+    if (fee !== null) return fee;
     if (field?.type === "formula") {
-      // 날짜 수식 칸은 숫자 합계에 포함하지 않음 (문자열 날짜이므로 0 처리)
-      if (field.formulaResult === "date") return 0;
-      return target.reduce<SummaryValue>((a, t) => {
-        if (typeof a !== "number") return a;
-        // 서버가 정한 수수료 칸(또는 그 칸에 기대는 수식)은 화면 칸과 같은 선택값으로 더한다.
-        //   풀리지 않은 차수가 하나라도 있으면 부분합 대신 합계를 막는다.
-        const fee = addFeeSelection(a, feeContextFor(t).select(field));
-        if (fee !== null) return fee;
-        const r = evalFormulaForTierDetailed(field, t, fields, undefined, row ?? undefined);
-        // 실제 막힘은 보존하고, 막힘 없는 일반 null은 종전처럼 합산에서 제외한다.
-        if (r.blocked) return r.blocked;
-        return a + (typeof r.value === "number" && Number.isFinite(r.value) ? r.value : 0);
-      }, 0);
+      const r = evalFormulaForTierDetailed(field, t, fields, undefined, row ?? undefined);
+      if (r.blocked) return r.blocked;
+      return typeof r.value === "number" && Number.isFinite(r.value) ? r.value : 0;
     }
-    return target.reduce<SummaryValue>((a, t) => {
-      if (typeof a !== "number") return a;
-      const fee = field ? addFeeSelection(a, feeContextFor(t).select(field)) : null;
-      if (fee !== null) return fee;
-      return a + (typeof t[k] === "number" ? (t[k] as number) : 0);
-    }, 0);
-  }, [tiersInSubSection, fields, row, feeContextFor]);
+    return typeof t[k] === "number" ? (t[k] as number) : 0;
+  }, [fields, row, feeContextFor]);
+  // 날짜 수식 칸은 숫자 합계에 포함하지 않음 (문자열 날짜이므로 0 처리)
+  const isDateFormulaKey = useCallback((k: string): boolean => {
+    const field = fields.find((f) => f.key === k);
+    return field?.type === "formula" && field.formulaResult === "date";
+  }, [fields]);
+  // skip: 카드 합계에서 차수째 뺄 확인 필요 차수(checkTiersIn). 그 밖의 막힘은 종전처럼 부분합 대신 합계를 막는다.
+  const sumColumnIn = useCallback((k: string, subId?: string, skip?: ReadonlySet<TierData>): SummaryValue => {
+    if (isDateFormulaKey(k)) return 0;
+    let sum = 0;
+    for (const t of tiersInSubSection(subId)) {
+      if (skip?.has(t)) continue;
+      const value = tierColumnValue(k, t);
+      if (typeof value !== "number") return value;
+      sum += value;
+    }
+    return sum;
+  }, [tiersInSubSection, tierColumnValue, isDateFormulaKey]);
   // 옛 호출 호환 — 인자 1개. 항상 전체 합산.
   const sumColumn = useCallback((k: string) => sumColumnIn(k), [sumColumnIn]);
   // NO.132 — 이 칸에 '실제로 더할 값'이 하나라도 있었나. 합계 카드가 0원을 보여줄지 '-'를
@@ -1579,7 +1588,7 @@ export default function SettlementInfoTab({
   // unit=column 이면 그 컬럼 합계를 값으로 사용.
   //   ★ subId 가 있으면 그 영역 차수만 합산 (통합 탭 = subId 없음 → 전체)
   //   참조 컬럼이 percent 타입이면 곱셈에서 30%가 30으로 잘못 적용되지 않도록 /100 처리.
-  const applyCustoms = (base: SummaryValue, customs: ReadonlyArray<{ op: "+" | "-" | "*" | "/"; value: number; unit: "number" | "percent" | "column"; columnKey?: string }> | undefined, subId?: string): SummaryValue => {
+  const applyCustoms = (base: SummaryValue, customs: ReadonlyArray<{ op: "+" | "-" | "*" | "/"; value: number; unit: "number" | "percent" | "column"; columnKey?: string }> | undefined, subId?: string, skip?: ReadonlySet<TierData>): SummaryValue => {
     if (typeof base !== "number") return base;
     if (!customs || customs.length === 0) return base;
     let cur = base;
@@ -1587,7 +1596,7 @@ export default function SettlementInfoTab({
       let v: number;
       if (c.unit === "percent") v = c.value / 100;
       else if (c.unit === "column" && c.columnKey) {
-        const columnValue = sumColumnIn(c.columnKey, subId);
+        const columnValue = sumColumnIn(c.columnKey, subId, skip);
         if (typeof columnValue !== "number") return columnValue;
         v = columnValue;
         // 참조 컬럼이 percent 타입이면 비율로 변환 (예: 30 → 0.3)
@@ -1603,42 +1612,67 @@ export default function SettlementInfoTab({
     return cur;
   };
 
-  // 한 카드 계산 — 세부 섹션 필터링 인식.
-  //   subId 없으면 전체. 있으면 그 영역의 차수만 합산.
-  const evalCardIn = useCallback((card: ScoreCardDef, subId?: string): SummaryValue => {
-    const numberFieldKeys = new Set(fields.filter((f) => f.type === "number" || f.type === "percent" || f.type === "formula").map((f) => f.key));
-    const sumIfNumber = (keys: string[]) => keys.reduce<SummaryValue>((a, k) => {
-      if (typeof a !== "number") return a;
-      const value = numberFieldKeys.has(k) ? sumColumnIn(k, subId) : 0;
-      return typeof value === "number" ? a + value : value;
-    }, 0);
-    // applyCustoms 에도 subId 전달 — 직접 수식 unit=column 도 영역 필터링 따라감.
-    const plusResult = applyCustoms(sumIfNumber(card.formula.plus), card.formula.plusCustom, subId);
-    if (typeof plusResult !== "number") return plusResult;
-    const minusResult = applyCustoms(sumIfNumber(card.formula.minus), card.formula.minusCustom, subId);
-    if (typeof minusResult !== "number") return minusResult;
-    return applyCustoms(plusResult - minusResult, card.formula.custom, subId);
-  }, [fields, sumColumnIn]);
-  // 옛 호환 — 인자 1개. 전체 합계.
-  const evalCard = useCallback((card: ScoreCardDef): SummaryValue => evalCardIn(card), [evalCardIn]);
-  // NO.132 — 카드에 보탤 실제 값이 하나도 없으면 true(화면에 '0원' 대신 '-').
-  // 직접 수식(숫자·퍼센트 상수)이 걸려 있으면 사람이 넣은 값이므로 '값 있음'으로 본다.
-  const cardIsEmpty = useCallback((card: ScoreCardDef, subId?: string): boolean => {
+  // 카드가 더하거나 빼는 칸 — 합산·차감 칸 중 숫자 칸과 직접 수식이 참조하는 칸.
+  const cardColumnKeys = useCallback((card: ScoreCardDef): string[] => {
     const numberFieldKeys = new Set(fields.filter((f) => f.type === "number" || f.type === "percent" || f.type === "formula").map((f) => f.key));
     const customs = [card.formula.plusCustom, card.formula.minusCustom, card.formula.custom];
-    const referenced = [
+    return [
       ...[...card.formula.plus, ...card.formula.minus].filter((k) => numberFieldKeys.has(k)),
       ...customs.flatMap((list) => (list ?? [])
         .filter((c) => c.unit === "column" && c.columnKey)
         .map((c) => c.columnKey as string)),
     ];
+  }, [fields]);
+  // 카드가 쓰는 칸 가운데 하나라도 「확인 필요」(isCheckTierBlock)인 차수 — 그 카드 합계에서 차수째 뺀다(화면에 「확인 필요 차수 N개 제외」).
+  const checkTiersIn = useCallback((card: ScoreCardDef, subId?: string): { tiers: ReadonlySet<TierData>; first: FormulaBlock | null } => {
+    const keys = [...new Set(cardColumnKeys(card))].filter((k) => !isDateFormulaKey(k));
+    const tiers = new Set<TierData>();
+    let first: FormulaBlock | null = null;
+    for (const t of tiersInSubSection(subId)) {
+      for (const k of keys) {
+        const value = tierColumnValue(k, t);
+        if (!isCheckTierBlock(value)) continue;
+        tiers.add(t);
+        first ??= value;
+        break;
+      }
+    }
+    return { tiers, first };
+  }, [cardColumnKeys, isDateFormulaKey, tiersInSubSection, tierColumnValue]);
+  // 한 카드 계산 — 세부 섹션 필터링 인식.
+  //   subId 없으면 전체. 있으면 그 영역의 차수만 합산.
+  //   확인 필요 차수는 그 카드에서 차수째 빼고 계산된 차수만 더한다 — 한 차수 때문에 카드 전체를 '-'로 만들지 않는다
+  //   (노션 40f7 4회차, 2026-12-14). 모든 차수가 확인 필요면 더할 차수가 없으니 '-'다.
+  const evalCardIn = useCallback((card: ScoreCardDef, subId?: string): SummaryValue => {
+    const numberFieldKeys = new Set(fields.filter((f) => f.type === "number" || f.type === "percent" || f.type === "formula").map((f) => f.key));
+    const check = checkTiersIn(card, subId);
+    if (check.first && check.tiers.size === tiersInSubSection(subId).length) return check.first;
+    const sumIfNumber = (keys: string[]) => keys.reduce<SummaryValue>((a, k) => {
+      if (typeof a !== "number") return a;
+      const value = numberFieldKeys.has(k) ? sumColumnIn(k, subId, check.tiers) : 0;
+      return typeof value === "number" ? a + value : value;
+    }, 0);
+    // applyCustoms 에도 subId 전달 — 직접 수식 unit=column 도 영역 필터링 따라감.
+    const plusResult = applyCustoms(sumIfNumber(card.formula.plus), card.formula.plusCustom, subId, check.tiers);
+    if (typeof plusResult !== "number") return plusResult;
+    const minusResult = applyCustoms(sumIfNumber(card.formula.minus), card.formula.minusCustom, subId, check.tiers);
+    if (typeof minusResult !== "number") return minusResult;
+    return applyCustoms(plusResult - minusResult, card.formula.custom, subId, check.tiers);
+  }, [fields, sumColumnIn, checkTiersIn, tiersInSubSection]);
+  // 옛 호환 — 인자 1개. 전체 합계.
+  const evalCard = useCallback((card: ScoreCardDef): SummaryValue => evalCardIn(card), [evalCardIn]);
+  // NO.132 — 카드에 보탤 실제 값이 하나도 없으면 true(화면에 '0원' 대신 '-').
+  // 직접 수식(숫자·퍼센트 상수)이 걸려 있으면 사람이 넣은 값이므로 '값 있음'으로 본다.
+  const cardIsEmpty = useCallback((card: ScoreCardDef, subId?: string): boolean => {
+    const customs = [card.formula.plusCustom, card.formula.minusCustom, card.formula.custom];
+    const referenced = cardColumnKeys(card);
     // 칸을 하나라도 참조하면, 그 칸들에 이 회사의 실제 값이 있는지로만 판정한다.
     // 카드 설정의 상수(예: 부가세율 110%)는 '이 회사의 데이터'가 아니므로 값으로 치지 않는다
     // — 상수를 값으로 치면 상수가 붙은 카드에서 가짜 0원이 그대로 남는다(코드리뷰 F6).
     if (referenced.length > 0) return !referenced.some((k) => columnHasValueIn(k, subId));
     // 칸을 하나도 참조하지 않는 '순수 상수' 카드는 그 상수가 곧 값이다.
     return !customs.some((list) => (list ?? []).length > 0);
-  }, [fields, columnHasValueIn]);
+  }, [cardColumnKeys, columnHasValueIn]);
 
   // 옛 4-카드 totals 계산 제거 — 동적 scoreCards/evalCard 가 모든 카드 값을 계산.
   // cardLabels/cardSources 는 hive-config 마이그레이션 시 settlementCards 미존재 fallback 으로만 사용됨.
@@ -1838,6 +1872,7 @@ export default function SettlementInfoTab({
             const colors = SCORECARD_COLOR_CLASSES[card.color];
             const value = evalCardIn(card, activeSubFilter);
             const empty = cardIsEmpty(card, activeSubFilter); // NO.132 — 더할 값이 없으면 '-'
+            const excluded = typeof value === "number" || isCheckTierBlock(value) ? checkTiersIn(card, activeSubFilter).tiers.size : 0;
             return (
               <div key={card.id} className={`rounded-xl ${colors.bg} px-3 py-2.5`}>
                 <p className={`text-[10px] font-bold ${colors.labelText}`}>{card.label || "(이름 없음)"}</p>
@@ -1849,6 +1884,9 @@ export default function SettlementInfoTab({
                     </>
                   )}
                 </p>
+                {excluded > 0 && (
+                  <p className={`text-[10px] font-medium ${colors.labelText} mt-0.5`}>확인 필요 차수 {excluded}개 제외</p>
+                )}
               </div>
             );
           })}
@@ -1876,6 +1914,7 @@ export default function SettlementInfoTab({
                       const colors = SCORECARD_COLOR_CLASSES[card.color];
                       const value = evalCardIn(card, sub.id);
                       const empty = cardIsEmpty(card, sub.id); // NO.132 — 더할 값이 없으면 '-'
+                      const excluded = typeof value === "number" || isCheckTierBlock(value) ? checkTiersIn(card, sub.id).tiers.size : 0;
                       return (
                         <div key={card.id} className={`rounded-lg ${colors.bg} px-2 py-1.5`}>
                           <p className={`text-[10px] font-medium ${colors.labelText}`}>{card.label || "(이름 없음)"}</p>
@@ -1887,6 +1926,9 @@ export default function SettlementInfoTab({
                               </>
                             )}
                           </p>
+                          {excluded > 0 && (
+                            <p className={`text-[10px] font-medium ${colors.labelText}`}>확인 필요 차수 {excluded}개 제외</p>
+                          )}
                         </div>
                       );
                     })}
