@@ -1567,8 +1567,9 @@ export default function SettlementInfoTab({
   // 보여줄지 가르는 판정이다. 옛 경정청구 업체는 수수료율 칸이 아예 없어(옛 노션 DB에 없던
   // 항목) 수식이 계산 불가(null)인데, 합계는 그걸 0으로 세어 "총 예상 수수료 0원"이라는
   // 틀린 사실을 큰 카드에 띄웠다. 값이 하나라도 있으면 종전대로 합계를 보여준다.
-  const columnHasValueIn = useCallback((k: string, subId?: string): boolean => {
-    const target = tiersInSubSection(subId);
+  // skip: 그 카드 합계에서 뺀 확인 필요 차수 — 뺀 차수의 값으로 '값 있음'을 판정하면 남은 빈 차수가 가짜 0원이 된다.
+  const columnHasValueIn = useCallback((k: string, subId?: string, skip?: ReadonlySet<TierData>): boolean => {
+    const target = skip ? tiersInSubSection(subId).filter((t) => !skip.has(t)) : tiersInSubSection(subId);
     const field = fields.find((f) => f.key === k);
     if (field?.type === "formula") {
       if (field.formulaResult === "date") return false;
@@ -1624,18 +1625,22 @@ export default function SettlementInfoTab({
     ];
   }, [fields]);
   // 카드가 쓰는 칸 가운데 하나라도 「확인 필요」(isCheckTierBlock)인 차수 — 그 카드 합계에서 차수째 뺀다(화면에 「확인 필요 차수 N개 제외」).
+  //   같은 차수의 다른 칸이 조건 충돌·서버 미해결 같은 다른 막힘이면 빼지 않는다 — 그 막힘이 합계를 막아야 한다.
   const checkTiersIn = useCallback((card: ScoreCardDef, subId?: string): { tiers: ReadonlySet<TierData>; first: FormulaBlock | null } => {
     const keys = [...new Set(cardColumnKeys(card))].filter((k) => !isDateFormulaKey(k));
     const tiers = new Set<TierData>();
     let first: FormulaBlock | null = null;
     for (const t of tiersInSubSection(subId)) {
+      let check: FormulaBlock | null = null;
+      let otherBlock = false;
       for (const k of keys) {
         const value = tierColumnValue(k, t);
-        if (!isCheckTierBlock(value)) continue;
-        tiers.add(t);
-        first ??= value;
-        break;
+        if (isCheckTierBlock(value)) check ??= value;
+        else if (typeof value !== "number") otherBlock = true;
       }
+      if (!check || otherBlock) continue;
+      tiers.add(t);
+      first ??= check;
     }
     return { tiers, first };
   }, [cardColumnKeys, isDateFormulaKey, tiersInSubSection, tierColumnValue]);
@@ -1669,10 +1674,14 @@ export default function SettlementInfoTab({
     // 칸을 하나라도 참조하면, 그 칸들에 이 회사의 실제 값이 있는지로만 판정한다.
     // 카드 설정의 상수(예: 부가세율 110%)는 '이 회사의 데이터'가 아니므로 값으로 치지 않는다
     // — 상수를 값으로 치면 상수가 붙은 카드에서 가짜 0원이 그대로 남는다(코드리뷰 F6).
-    if (referenced.length > 0) return !referenced.some((k) => columnHasValueIn(k, subId));
+    // 합계에서 뺀 확인 필요 차수는 값 판정에서도 뺀다(evalCardIn 과 같은 차수).
+    if (referenced.length > 0) {
+      const skip = checkTiersIn(card, subId).tiers;
+      return !referenced.some((k) => columnHasValueIn(k, subId, skip));
+    }
     // 칸을 하나도 참조하지 않는 '순수 상수' 카드는 그 상수가 곧 값이다.
     return !customs.some((list) => (list ?? []).length > 0);
-  }, [cardColumnKeys, columnHasValueIn]);
+  }, [cardColumnKeys, columnHasValueIn, checkTiersIn]);
 
   // 옛 4-카드 totals 계산 제거 — 동적 scoreCards/evalCard 가 모든 카드 값을 계산.
   // cardLabels/cardSources 는 hive-config 마이그레이션 시 settlementCards 미존재 fallback 으로만 사용됨.

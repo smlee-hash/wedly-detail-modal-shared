@@ -11,6 +11,8 @@ import SettlementInfoTab from "./SettlementInfoTab";
 const CONSULTANT = "[컨설턴트]_수수료";
 const WEDLY = "[위들리]_수수료";
 const HIVE = "[하이브]_계약금_수수료";
+const CONFLICT = "검사_충돌_수수료";
+const literal = (value: number) => [{ op: "+" as const, unit: "number" as const, value }];
 const formula = (key: string, label: string) =>
   ({ key, label, type: "formula", formula: [{ op: "+", unit: "number", value: 999_999 }] }) as FieldDef;
 const fields: FieldDef[] = [
@@ -18,6 +20,12 @@ const fields: FieldDef[] = [
   formula(CONSULTANT, "[컨설턴트] 계약금 수수료"),
   formula(WEDLY, "[위들리] 계약금 수수료"),
   formula(HIVE, "[하이브] 계약금 수수료"),
+  { key: "kind", label: "조건", type: "text" },
+  { key: CONFLICT, label: "검사 충돌 수수료", type: "formula", conditional: { match: "all", rules: [
+    { leftKey: "kind", op: "eq", right: { kind: "text", value: "conflict" }, formula: literal(100_000) },
+    { leftKey: "kind", op: "eq", right: { kind: "text", value: "conflict" }, formula: literal(200_000) },
+    { leftKey: "kind", op: "eq", right: { kind: "text", value: "normal" }, formula: literal(50_000) },
+  ] } },
 ];
 const cards: ScoreCardDef[] = [
   { id: "contract-amount", label: "계약금 총액", color: "gray", formula: { plus: ["계약금"], minus: [] } },
@@ -25,6 +33,8 @@ const cards: ScoreCardDef[] = [
   { id: "contract-fee-wedly", label: "[위들리] 계약금 수수료", color: "blue", formula: { plus: [WEDLY], minus: [] } },
   { id: "contract-fee-hive", label: "[하이브] 계약금 수수료", color: "green", formula: { plus: [HIVE], minus: [] } },
   { id: "net", label: "검사 계약금 순액", color: "gray", formula: { plus: ["계약금"], minus: [CONSULTANT] } },
+  { id: "mixed-a", label: "검사 혼합 앞", color: "gray", formula: { plus: [CONSULTANT, CONFLICT], minus: [] } },
+  { id: "mixed-b", label: "검사 혼합 뒤", color: "gray", formula: { plus: [CONFLICT], minus: [CONSULTANT] } },
 ];
 const AT = "2026-12-14T00:00:00.000Z";
 const checkTier = (id: string, label: string, 계약금: number): TierData => ({
@@ -89,6 +99,24 @@ describe("확인 필요 차수가 섞인 합계 카드", () => {
     expect(totalOf("[컨설턴트] 계약금 수수료")).toBe("-");
     expect(noteOf("[컨설턴트] 계약금 수수료")).toBe("확인 필요 차수 2개 제외");
     expect(totalOf("계약금 총액")).toBe("3,000,000원");
+  });
+
+  it("같은 차수의 다른 칸이 조건 충돌이면 그 차수를 빼지 않고 카드를 막는다(칸 순서 무관)", async () => {
+    await render([{ ...checkTier("a", "1차", 1_000_000), kind: "conflict" }, { ...doneTier("b", "2차", 2_000_000), kind: "normal" }]);
+    for (const label of ["검사 혼합 앞", "검사 혼합 뒤"]) {
+      expect(totalOf(label)).toBe("-");
+      expect(noteOf(label)).toBeNull();
+    }
+    expect(totalOf("[컨설턴트] 계약금 수수료")).toBe("600,000원");
+  });
+
+  it("확인 필요 차수를 빼고 남은 차수에 값이 없으면 가짜 0원 대신 '-'", async () => {
+    const emptyTier: TierData = { id: "b", label: "2차", 계약금: null, [`_fs_${CONSULTANT}`]: AT, [`_fs_${WEDLY}`]: AT, [`_fs_${HIVE}`]: AT };
+    await render([checkTier("a", "1차", 1_000_000), emptyTier]);
+    expect(totalOf("검사 계약금 순액")).toBe("-");
+    expect(noteOf("검사 계약금 순액")).toBe("확인 필요 차수 1개 제외");
+    expect(totalOf("[컨설턴트] 계약금 수수료")).toBe("-");
+    expect(totalOf("계약금 총액")).toBe("1,000,000원");
   });
 
   it("확인 필요 차수가 없으면 종전과 같다", async () => {
