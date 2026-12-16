@@ -251,6 +251,28 @@ describe("정산정보 탭 — 저장 전 초안 표시(NO.842 이아영 2026-12
     expect(draftLabel()).toBeNull();
     expect(tierCountText()).toMatch(/^1개 차수/);
   });
+
+  it("초안이 보이는 채 「+ 2차 정산 추가」를 누르면 두 장 모두 「저장 전」 표시가 없고 숫자가 2개가 된다", async () => {
+    await mount(panelFor(newSave(), newCreate()), panelProps([ownerRow("first", { 정산정보: "[]" })]));
+    expect(draftLabel()?.textContent).toBe("저장 전");
+    await click(buttonEndingWith("2차 정산 추가"));
+    await settle();
+    expect(cards()).toHaveLength(2);
+    expect(host.querySelectorAll('[data-unsaved-tier="true"]')).toHaveLength(0);
+    expect(tierCountText()).toMatch(/^2개 차수/);
+  });
+
+  it("저장된 마지막 차수를 지우면 새로 나온 초안에 「저장 전」 표시가 붙고 숫자가 0개가 된다", async () => {
+    await mount(panelFor(newSave(), newCreate()), panelProps([ownerRow("first", { 정산정보: JSON.stringify([settlementTier("one", 100)]) })]));
+    expect(draftLabel()).toBeNull();
+    expect(tierCountText()).toMatch(/^1개 차수/);
+    await click(deleteButton(0));
+    await click(document.querySelector('[role="dialog"] button.bg-wedly-red'));
+    await settle();
+    expect(cards()).toHaveLength(1);
+    expect(draftLabel()?.textContent).toBe("저장 전");
+    expect(tierCountText()).toMatch(/^0개 차수/);
+  });
 });
 
 describe("정산정보 탭 — 마지막 차수를 지운 뒤", () => {
