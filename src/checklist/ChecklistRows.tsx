@@ -64,21 +64,27 @@ type IntInputProps = {
   onText: (text: string) => void;
 };
 
-/** 숫자 칸 하나 — 기업인증은 지금 그대로(3자리·76px·글자 거르지 않음), 정책자금은 max 자릿수·폭 76/104px·숫자만. */
+/**
+ * 숫자 칸 하나 — 기업인증은 지금 그대로(3자리·76px·글자 거르지 않음), 정책자금은 max 자릿수·폭 76/104px·숫자만.
+ * 정책자금 칸에는 maxLength 를 주지 않는다 — 브라우저가 「1,000,000」을 먼저 잘라 다른 숫자가 된다. 자릿수를 넘으면 앞 값을 둔다.
+ */
 export function IntInput({ styles, digitsOnly, value, max, disabled, bad, errId, onText }: IntInputProps) {
-  const maxLength = digitsOnly && max !== undefined ? String(max).length : DEFAULT_DIGITS;
+  const digits = digitsOnly && max !== undefined ? String(max).length : null;
   const width = digitsOnly && max !== undefined && max > WIDE_MAX ? "w-[104px]" : "w-[76px]";
   return (
     <input
       type="text"
       inputMode="numeric"
       autoComplete="off"
-      maxLength={maxLength}
+      maxLength={digits === null ? DEFAULT_DIGITS : undefined}
       value={value}
       disabled={disabled}
       aria-invalid={bad}
       aria-describedby={bad ? errId : undefined}
-      onChange={(e) => onText(digitsOnly ? onlyDigits(e.target.value) : e.target.value)}
+      onChange={(e) => {
+        const next = digitsOnly ? onlyDigits(e.target.value) : e.target.value;
+        if (digits === null || next.length <= digits) onText(next);
+      }}
       className={`${styles.input} ${bad ? styles.inputBad : styles.inputOk} ${width} text-right`}
     />
   );
