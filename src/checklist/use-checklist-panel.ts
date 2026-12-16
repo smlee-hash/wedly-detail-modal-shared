@@ -2,7 +2,7 @@
 
 // 체크리스트 바 하나와 창 하나의 상태·흐름(노션 NO.818·NO.1003) — 불러오기·임시 저장·저장·채우기·PDF·충돌·새로 불러오기.
 // 종류마다 다른 값은 CHECKLIST_KIND_CONFIG 에서만 읽는다. 화면 조각은 ChecklistBar·ChecklistDialog 가 그린다.
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent } from "react";
 import type { ChecklistBarState } from "./ChecklistBar";
 import type { EditFn } from "./ChecklistRows";
 import type { ChecklistKindConfig } from "./kinds";
@@ -81,7 +81,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
   const bizno = client.biznoOfRow(row);
   const companyName = companyNameOfRow(row);
   const draftKey = `${kind}|${String(row._id ?? "")}|${bizno}`;
-  const bizRow = useMemo<Record<string, unknown> | null>(() => (bizno ? { "15사업자번호": bizno } : null), [bizno]);
+  const hasBiz = bizno !== "";
 
   const [attempt, setAttempt] = useState(0);
   const [loadError, setLoadError] = useState<LoadError>(null);
@@ -109,10 +109,11 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
   const epoch = useRef(0);
   /** 서버가 마지막으로 알려 준 공유 값 — 「되돌리기」가 쓴다. */
   const sharedValues = useRef<ChecklistShared | null>(null);
-  const latest = useRef({ spec, form, saved });
+  /** 지금 값 — row 는 앱마다 업체를 정하는 칸이 달라(사업자번호·줄 번호) 통째로 통로에 넘긴다. 새 객체로 와도 다시 부르지 않게 ref 로 읽는다. */
+  const latest = useRef({ spec, form, saved, row });
 
   useEffect(() => {
-    latest.current = { spec, form, saved };
+    latest.current = { spec, form, saved, row };
   });
 
   useEffect(() => {
@@ -123,9 +124,9 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
   }, []);
 
   useEffect(() => {
-    if (!bizRow) return;
+    if (!hasBiz) return;
     let alive = true;
-    void client.loadChecklist(bizRow).then((r) => {
+    void client.loadChecklist(latest.current.row).then((r) => {
       if (!alive) return;
       if (!r.ok) {
         setLoadError({ message: r.message, forbidden: r.code === "FORBIDDEN" });
@@ -164,7 +165,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
     return () => {
       alive = false;
     };
-  }, [bizRow, attempt, draftKey, client, kind, requestOpen]);
+  }, [hasBiz, attempt, draftKey, client, kind, requestOpen]);
 
   useEffect(() => {
     if (!spec || !form || !touched.current) return;
@@ -176,7 +177,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
 
   // 다른 종류를 저장하면 바 묶음이 부른다 — 함께 쓰는 칸(체납)이 바뀌었을 수 있어 서버 기록을 다시 읽는다.
   const refresh = useCallback(() => {
-    if (!bizRow) return;
+    if (!hasBiz) return;
     const cur = latest.current;
     if (!cur.spec || !cur.form) {
       setLoadError(null);
@@ -184,14 +185,14 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
       return;
     }
     const mine = epoch.current;
-    void client.loadChecklist(bizRow).then((r) => {
+    void client.loadChecklist(cur.row).then((r) => {
       if (!r.ok || !mounted.current || mine !== epoch.current) return;
       const now = latest.current;
       const nowSpec = now.spec;
       if (!nowSpec || !now.form) return;
       const shared = r.shared ?? null;
-      sharedValues.current = shared;
       if (!touched.current) {
+        sharedValues.current = shared;
         setSpec(r.spec);
         setSaved(r.saved);
         setSharedAt(shared?.at ?? null);
@@ -199,19 +200,22 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
         return;
       }
       if ((now.saved?.savedAt ?? null) !== (r.saved?.savedAt ?? null)) return;
+      // 저장 기록도 함께 바꾼다 — 서버가 함께 쓰는 답을 덮어 준 새 기록이라, 옛 것을 두면 「되돌리기」가 옛 답을 되살린다.
+      sharedValues.current = shared;
+      setSaved(r.saved);
       setForm((f) => (f ? applySharedValues(nowSpec, f, shared) : f));
       setSharedAt(shared?.at ?? null);
     });
-  }, [bizRow, client]);
+  }, [hasBiz, client]);
 
   useEffect(() => {
     register(kind, refresh);
     return () => register(kind, null);
   }, [kind, refresh, register]);
 
-  const ready = !!bizRow && !!spec && !!form;
-  const failed = !!bizRow && !ready && loadError !== null;
-  const loading = !!bizRow && !ready && !failed;
+  const ready = hasBiz && !!spec && !!form;
+  const failed = hasBiz && !ready && loadError !== null;
+  const loading = hasBiz && !ready && !failed;
   const forbidden = failed && !!loadError?.forbidden;
   const isSaved = ready && !!saved;
   const dialogOpen = open && ready;
@@ -223,7 +227,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
   }, [onClose, kind]);
 
   function onBarClick() {
-    if (!bizRow || loading || forbidden) return;
+    if (!hasBiz || loading || forbidden) return;
     if (failed) {
       setLoadError(null);
       setAttempt((n) => n + 1);
@@ -296,7 +300,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
   async function onPickFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file || !bizRow || !spec || busy) return;
+    if (!file || !hasBiz || !spec || busy) return;
     const problem = checkChecklistUploadFile({ name: file.name, size: file.size, type: file.type });
     if (problem) {
       setMsg({ kind: "no", text: problem });
@@ -311,7 +315,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
         return;
       }
       const base64 = await readAsBase64(prepared);
-      const r = await client.readChecklistFile(bizRow, base64);
+      const r = await client.readChecklistFile(row, base64);
       if (r.ok) {
         touched.current = true;
         setForm((f) => (config.fill === "merge" && f ? mergeAnswersIntoForm(spec, f, r.answers) : formFromAnswers(spec, r.answers)));
@@ -329,14 +333,14 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
   }
 
   async function onSave() {
-    if (!bizRow || !spec || !form || busy) return;
+    if (!hasBiz || !spec || !form || busy) return;
     const answers = check();
     if (!answers) return;
     setBusy("save");
     setMsg({ kind: "info", text: "답을 검사하고 저장하는 중입니다…" });
     epoch.current += 1;
     try {
-      const r = await client.saveChecklist(bizRow, answers, fileName, saved?.savedAt ?? null, sharedAt);
+      const r = await client.saveChecklist(row, answers, fileName, saved?.savedAt ?? null, sharedAt);
       if (r.ok) {
         epoch.current += 1;
         touched.current = false;
@@ -366,7 +370,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
   }
 
   async function onSheet(mode: "pdf" | "print") {
-    if (!bizRow || !spec || !form || busy) return;
+    if (!hasBiz || !spec || !form || busy) return;
     const answers = check();
     if (!answers) return;
     setBusy(mode);
@@ -374,7 +378,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
     try {
       const untouched = !touched.current && saved === null && sharedAt === null;
       const payloadAnswers = untouched || isBlankAnswers(answers) ? null : answers;
-      const r = await client.fetchChecklistSheet(bizRow, payloadAnswers, companyName, mode === "print" ? "png" : "pdf");
+      const r = await client.fetchChecklistSheet(row, payloadAnswers, companyName, mode === "print" ? "png" : "pdf");
       if (!r.ok) {
         const map = fieldErrorMap(r.fieldErrors, spec);
         setErrs(map);
@@ -411,12 +415,12 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
   }
 
   async function onReloadSaved() {
-    if (!bizRow || !spec || !conflict || busy) return;
+    if (!hasBiz || !spec || !conflict || busy) return;
     if (conflict.saved || conflict.shared) return applyServer(spec, conflict.saved, conflict.shared);
     setBusy("reload");
     setMsg({ kind: "info", text: "저장된 답을 불러오는 중입니다…" });
     try {
-      const r = await client.loadChecklist(bizRow);
+      const r = await client.loadChecklist(row);
       if (r.ok) {
         applyServer(r.spec, r.saved, r.shared ?? null);
       } else {
@@ -438,8 +442,8 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
     setMsg(null);
   }
 
-  const barState: ChecklistBarState = !bizRow ? "nobiz" : loading ? "loading" : forbidden ? "forbidden" : failed ? "failed" : isSaved ? "saved" : "new";
-  const barSubText = !bizRow
+  const barState: ChecklistBarState = !hasBiz ? "nobiz" : loading ? "loading" : forbidden ? "forbidden" : failed ? "failed" : isSaved ? "saved" : "new";
+  const barSubText = !hasBiz
     ? "사업자번호가 있어야 적을 수 있습니다"
     : ready
       ? isSaved

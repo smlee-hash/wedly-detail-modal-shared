@@ -10,7 +10,16 @@ import { ChecklistPanel } from "./ChecklistPanel";
 
 export type ChecklistBarEntry = { kind: ChecklistKind; client: ChecklistClient };
 
-export function ChecklistBars({ row, entries }: { row: Record<string, unknown>; entries: readonly ChecklistBarEntry[] }) {
+type BarsProps = { row: Record<string, unknown>; entries: readonly ChecklistBarEntry[] };
+
+/** 업체마다 새로 그린다 — 업체가 바뀌면 열린 창·적던 답·늦게 온 응답이 다음 업체에 남지 않는다. */
+export function ChecklistBars({ row, entries }: BarsProps) {
+  if (entries.length === 0) return null;
+  const company = [String(row._id ?? ""), ...entries.map((entry) => entry.client.biznoOfRow(row))].join("|");
+  return <BarGroup key={company} row={row} entries={entries} />;
+}
+
+function BarGroup({ row, entries }: BarsProps) {
   const [openKind, setOpenKind] = useState<ChecklistKind | null>(null);
   const [refreshers] = useState(() => new Map<ChecklistKind, () => void>());
 
@@ -35,7 +44,6 @@ export function ChecklistBars({ row, entries }: { row: Record<string, unknown>; 
     [refreshers],
   );
 
-  if (entries.length === 0) return null;
   return (
     <div className={entries.length > 1 ? "grid grid-cols-1 min-[681px]:grid-cols-2" : "grid grid-cols-1"}>
       {entries.map((entry, index) => (

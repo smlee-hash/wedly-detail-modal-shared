@@ -280,6 +280,17 @@ describe("저장 기록을 다시 열 때 — 서버가 덮어 준 함께 쓰는
     expect(vals(opened(press(blank()), null))).toEqual(["yes", null, null, null]);
   });
 
+  it("「예」로 저장한 뒤 기업인증이 체납 답을 지우기만 했으면(빈칸) 「예」가 남는다", () => {
+    const f = opened(tick(press(blank()), LOCAL), { "arrears.localTax": null });
+    expect(vals(f)).toEqual(["yes", null, null, null]);
+    expect(isOptionSelected(A_YES, f)).toBe(true);
+  });
+
+  it("「아니오」로 저장한 뒤 기업인증이 답을 지우면 「아니오」도 비워 다시 묻는다", () => {
+    const f = opened(pickOne(blank(), ARREARS, A_NO), { "arrears.localTax": null });
+    expect(vals(f)).toEqual([null, "no", null, "no"]);
+  });
+
   it("저장 기록이 없으면 함께 쓰는 칸만 골라 둔다", () => {
     expect(vals(formForServer(POLICY, null, { values: { "arrears.localTax": "yes" }, at: AT }, NOW))).toEqual(["yes", null, "yes", null]);
     expect(formForServer(POLICY, null, null, NOW)).toEqual(blank());
