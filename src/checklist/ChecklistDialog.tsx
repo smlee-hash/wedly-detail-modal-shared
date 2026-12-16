@@ -1,0 +1,294 @@
+"use client";
+
+// 체크리스트 창(머리·윗단추·본문·바닥, 노션 NO.818·NO.1003). 글·크기는 종류 설정(config)과 panel-styles 에서 온다.
+import { createPortal } from "react-dom";
+import type { ChecklistSpec } from "./types";
+import { ChecklistQuestionBlock } from "./ChecklistQuestionBody";
+import { FieldError, type QuestionCtx } from "./ChecklistRows";
+import { todayKst, type ChecklistForm } from "./form-state";
+import { isQuestionShown } from "./rows";
+import type { PanelController } from "./use-checklist-panel";
+
+const MSG_STYLE: Record<"ok" | "no" | "info", string> = {
+  ok: "bg-wedly-bg-green text-wedly-green-ink",
+  no: "bg-wedly-bg-red text-wedly-red-ink",
+  info: "bg-wedly-bg-blue text-wedly-accent-ink",
+};
+
+const FILE_ACCEPT =
+  "image/jpeg,image/png,image/webp,image/gif,application/pdf,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+const SVG = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
+
+function PrintIcon({ size, className }: { size: number; className: string }) {
+  return (
+    <svg width={size} height={size} {...SVG} strokeWidth="2" className={className}>
+      <path d="M6 9V2h12v7" />
+      <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+      <rect x="6" y="14" width="12" height="8" />
+    </svg>
+  );
+}
+
+function SheetMenu({ p }: { p: PanelController }) {
+  const { styles, busy, onSheet } = p;
+  return (
+    <div role="menu" aria-label="PDF 다운로드 및 인쇄" className={styles.menu}>
+      <button
+        type="button"
+        role="menuitem"
+        disabled={busy !== null}
+        onClick={() => {
+          p.closeMenu();
+          void onSheet("pdf");
+        }}
+        className={styles.menuItem}
+      >
+        <svg width="15" height="15" {...SVG} strokeWidth="2" className="shrink-0 text-wedly-accent-ink">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+        <span className="min-w-0">
+          <span className="block font-semibold leading-tight text-wedly-navy">PDF 다운로드</span>
+          {styles.menuNote && <span className={styles.menuNote}>질문지 PDF 파일 저장</span>}
+        </span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        disabled={busy !== null}
+        onClick={() => {
+          p.closeMenu();
+          void onSheet("print");
+        }}
+        className={styles.menuItem}
+      >
+        <PrintIcon size={15} className="shrink-0 text-wedly-t2" />
+        <span className="min-w-0">
+          <span className="block font-semibold leading-tight text-wedly-navy">인쇄</span>
+          {styles.menuNote && <span className={styles.menuNote}>종이 질문지 바로 출력</span>}
+        </span>
+      </button>
+    </div>
+  );
+}
+
+function Toolbar({ p }: { p: PanelController }) {
+  const { styles, busy, menuOpen, fileInput, sheetMenuRef } = p;
+  const sheetBusy = busy === "pdf" || busy === "print";
+  return (
+    <div className={styles.toolbar}>
+      <input ref={fileInput} type="file" accept={FILE_ACCEPT} className="hidden" onChange={(e) => void p.onPickFile(e)} />
+      <button type="button" disabled={busy !== null} onClick={() => fileInput.current?.click()} className={styles.photoBtn}>
+        <svg width="14" height="14" {...SVG} strokeWidth="2" className="shrink-0">
+          <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+          <circle cx="12" cy="13" r="3" />
+        </svg>
+        <span>{busy === "read" ? "사진 읽는 중…" : "사진·PDF로 채우기"}</span>
+      </button>
+      <div ref={sheetMenuRef} className="relative">
+        <button
+          type="button"
+          className={styles.sheetBtn}
+          disabled={busy !== null}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={p.toggleMenu}
+        >
+          <PrintIcon size={14} className="shrink-0" />
+          <span>{sheetBusy ? "만드는 중…" : "PDF · 인쇄"}</span>
+          <svg width="12" height="12" {...SVG} strokeWidth="2.2" className={`shrink-0 transition-transform ${menuOpen ? "rotate-180" : ""}`}>
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
+        {menuOpen && <SheetMenu p={p} />}
+      </div>
+      {sheetBusy && <span className="sr-only">문서를 만드는 중입니다</span>}
+    </div>
+  );
+}
+
+function HeaderFields({ p, spec, form }: { p: PanelController; spec: ChecklistSpec; form: ChecklistForm }) {
+  const { styles, uid, errs, busy, edit } = p;
+  if (spec.header.length === 0) return null;
+  return (
+    <div className={spec.header.length > 2 ? "grid gap-3 grid-cols-1 sm:grid-cols-2 md:grid-cols-4 min-w-0" : "grid gap-3 grid-cols-1 sm:grid-cols-2 min-w-0"}>
+      {spec.header.map((head) => {
+        const id = head.id;
+        const inputId = `${uid}-${id}`;
+        const errId = `${inputId}-err`;
+        const bad = !!errs.byField[id];
+        const cls = `${styles.input} ${bad ? styles.inputBad : styles.inputOk} w-full min-w-0`;
+        return (
+          <div key={id} className="grid gap-1 min-w-0 content-start">
+            <label htmlFor={inputId} className={styles.label}>
+              {head.label}
+            </label>
+            {id === "checkedAt" ? (
+              <input
+                id={inputId}
+                type="date"
+                max={todayKst()}
+                value={form.checkedAt}
+                disabled={busy !== null}
+                aria-invalid={bad}
+                aria-describedby={bad ? errId : undefined}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  edit(["checkedAt"], (f) => ({ ...f, checkedAt: v }));
+                }}
+                className={cls}
+              />
+            ) : (
+              <input
+                id={inputId}
+                type={id === "phone" ? "tel" : "text"}
+                maxLength={40}
+                value={form[id]}
+                disabled={busy !== null}
+                autoComplete="off"
+                aria-invalid={bad}
+                aria-describedby={bad ? errId : undefined}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  edit([id], (f) => ({ ...f, [id]: v }));
+                }}
+                className={cls}
+              />
+            )}
+            <FieldError id={errId} text={errs.byField[id]} className={styles.err} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Groups({ p, spec, form }: { p: PanelController; spec: ChecklistSpec; form: ChecklistForm }) {
+  const { styles } = p;
+  const ctx: QuestionCtx = {
+    spec,
+    form,
+    busy: p.busy !== null,
+    styles,
+    digitsOnly: p.digitsOnly,
+    byField: p.errs.byField,
+    uid: p.uid,
+    edit: p.edit,
+    resetErrs: p.resetErrs,
+  };
+  return (
+    <div className={styles.groups}>
+      {spec.groups.map((group) => (
+        <section key={group.id} className={styles.group}>
+          {(group.title || group.target) && (
+            <div className={styles.groupHead}>
+              {group.title && <h4 className={styles.groupTitle}>{group.title}</h4>}
+              {group.target && (
+                <span
+                  className={[
+                    "inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap",
+                    group.everyone ? "bg-white text-wedly-accent-ink border-wedly-bd-blue" : "bg-wedly-bg-yellow text-wedly-t1 border-wedly-gold/50",
+                  ].join(" ")}
+                >
+                  {group.target}
+                </span>
+              )}
+            </div>
+          )}
+          <div className="divide-y divide-wedly-bd/60">
+            {group.questions
+              .filter((q) => !q.when)
+              .map((q) => (
+                <ChecklistQuestionBlock
+                  key={q.id}
+                  q={q}
+                  ctx={ctx}
+                  followUps={group.questions.filter((w) => w.when && q.cells.includes(w.when.cell) && isQuestionShown(w, form))}
+                />
+              ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function Footer({ p }: { p: PanelController }) {
+  const { styles, msg, busy, config } = p;
+  return (
+    <div className={styles.foot}>
+      <p role="status" aria-live="polite" className={msg ? `${styles.msgBox} ${MSG_STYLE[msg.kind]}` : "sr-only"}>
+        {msg?.text ?? ""}
+      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {p.hasConflict && (
+            <button type="button" className={styles.btnSecondary} disabled={busy !== null} onClick={() => void p.onReloadSaved()}>
+              저장된 답 불러오기
+            </button>
+          )}
+          {p.restored && !p.hasConflict && (
+            <button type="button" className={styles.btnSecondary} disabled={busy !== null} onClick={p.onRevertDraft}>
+              저장된 답으로 되돌리기
+            </button>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={styles.btnSecondary} onClick={p.closeDialog}>
+            닫기
+          </button>
+          <button type="button" className={styles.btnPrimary} disabled={busy !== null} onClick={() => void p.onSave()}>
+            {config.saveLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ChecklistDialog({ p, spec, form }: { p: PanelController; spec: ChecklistSpec; form: ChecklistForm }) {
+  const { styles, config, companyName } = p;
+  if (typeof document === "undefined") return null;
+  return createPortal(
+    <div className={styles.overlay} onClick={p.closeDialog}>
+      <div
+        ref={p.dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={p.titleId}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+        className={styles.dialog}
+      >
+        <div className={styles.head}>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <h2 id={p.titleId} className={styles.title}>
+              {config.title}
+            </h2>
+            {companyName && <span className={styles.company}>{companyName}</span>}
+          </div>
+          <button
+            type="button"
+            onClick={p.closeDialog}
+            aria-label="닫기"
+            className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-wedly-t2 hover:text-wedly-t1 hover:bg-wedly-bg-gray transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent shrink-0 text-lg leading-none"
+          >
+            ×
+          </button>
+        </div>
+        <Toolbar p={p} />
+        <div id={p.bodyId} className={styles.body}>
+          {p.reportNote && (
+            <p className="m-0 rounded-lg px-3 py-2 text-[13px] sm:text-[12px] whitespace-pre-line bg-wedly-bg-red text-wedly-red-ink">{p.reportNote}</p>
+          )}
+          <HeaderFields p={p} spec={spec} form={form} />
+          <Groups p={p} spec={spec} form={form} />
+        </div>
+        <Footer p={p} />
+      </div>
+    </div>,
+    document.body,
+  );
+}

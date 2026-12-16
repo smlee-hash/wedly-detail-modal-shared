@@ -75,12 +75,10 @@ export function policyAnswers(over: Partial<ChecklistAnswers> = {}): ChecklistAn
 }
 
 export const LOAN = {
-  who: "company",
-  lender: "예시은행",
-  borrowedAt: "2023-05",
+  place: "bank",
+  borrowed: 5000,
   left: 4200,
-  source: "gov",
-  agency: "kodit",
+  borrowedAt: "2023-05",
 };
 
 export function policySaved(over: Partial<ChecklistSaved> = {}): ChecklistSaved {

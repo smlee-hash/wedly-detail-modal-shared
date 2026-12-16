@@ -96,13 +96,15 @@ function failureOf(res: Response, body: ApiBody | null, fallback = FAILED): Chec
   };
 }
 
-async function call(url: string, init: RequestInit, timeoutMs: number): Promise<{ res: Response; body: ApiBody | null } | ChecklistFailure> {
+type Unwrap = NonNullable<ChecklistClientOptions["unwrap"]>;
+
+async function call(url: string, init: RequestInit, timeoutMs: number, unwrap: Unwrap): Promise<{ res: Response; body: ApiBody | null } | ChecklistFailure> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, { ...init, cache: "no-store", signal: controller.signal });
-    const body = (await res.json().catch(() => null)) as ApiBody | null;
-    return { res, body: isRecord(body) ? body : null };
+    const body: unknown = await res.json().catch(() => null);
+    return { res, body: isRecord(body) ? unwrap(body) : null };
   } catch (e) {
     return { ok: false, message: e instanceof Error && e.name === "AbortError" ? TIMEOUT_MESSAGE : FAILED };
   } finally {
@@ -117,6 +119,10 @@ export type ChecklistClientOptions = {
   api: string;
   /** 업체 줄에서 사업자번호 10자리를 찾는다(없으면 빈 글). */
   biznoOfRow: (row: CompanyRow) => string;
+  /** 서버가 업체를 사업자번호가 아닌 값으로 정하는 앱(ERP 는 줄 번호 entryId)만 준다. */
+  companyKey?: { name: string; of: (row: CompanyRow) => string; missing: string };
+  /** 응답 봉투가 {ok, …} 가 아닌 앱(ERP 는 {success, data, error})만 준다 — {ok, …} 모양으로 펴서 돌려준다. */
+  unwrap?: (body: Record<string, unknown>) => Record<string, unknown>;
 };
 
 export type ChecklistClient = {
@@ -139,11 +145,16 @@ export type ChecklistClient = {
   ) => Promise<ChecklistSheetResult>;
 };
 
-export function createChecklistClient({ api, biznoOfRow }: ChecklistClientOptions): ChecklistClient {
+export function createChecklistClient({
+  api,
+  biznoOfRow,
+  companyKey = { name: "bizno", of: biznoOfRow, missing: NO_BIZNO },
+  unwrap = (body) => body,
+}: ChecklistClientOptions): ChecklistClient {
   async function loadChecklist(row: Record<string, unknown>): Promise<ChecklistLoadResult> {
-    const bizno = biznoOfRow(row);
-    if (!bizno) return { ok: false, message: NO_BIZNO };
-    const r = await call(`${api}?bizno=${bizno}`, { method: "GET" }, GET_TIMEOUT_MS);
+    const company = companyKey.of(row);
+    if (!company) return { ok: false, message: companyKey.missing };
+    const r = await call(`${api}?${companyKey.name}=${encodeURIComponent(company)}`, { method: "GET" }, GET_TIMEOUT_MS, unwrap);
     if ("message" in r) return r;
     const { res, body } = r;
     if (res.ok && body?.ok === true) {
@@ -165,16 +176,17 @@ export function createChecklistClient({ api, biznoOfRow }: ChecklistClientOption
     baseSavedAt: string | null,
     baseSharedAt?: string | null,
   ): Promise<ChecklistSaveResult> {
-    const bizno = biznoOfRow(row);
-    if (!bizno) return { ok: false, message: NO_BIZNO };
+    const company = companyKey.of(row);
+    if (!company) return { ok: false, message: companyKey.missing };
     const r = await call(
       api,
       {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bizno, answers, baseSavedAt, ...(baseSharedAt !== undefined ? { baseSharedAt } : {}), ...(fileName ? { fileName } : {}) }),
+        body: JSON.stringify({ [companyKey.name]: company, answers, baseSavedAt, ...(baseSharedAt !== undefined ? { baseSharedAt } : {}), ...(fileName ? { fileName } : {}) }),
       },
       WRITE_TIMEOUT_MS,
+      unwrap,
     );
     if ("message" in r) return r;
     const { res, body } = r;
@@ -186,12 +198,13 @@ export function createChecklistClient({ api, biznoOfRow }: ChecklistClientOption
   }
 
   async function readChecklistFile(row: Record<string, unknown>, base64: string): Promise<ChecklistReadResult> {
-    const bizno = biznoOfRow(row);
-    if (!bizno) return { ok: false, message: NO_BIZNO };
+    const company = companyKey.of(row);
+    if (!company) return { ok: false, message: companyKey.missing };
     const r = await call(
       `${api}/read`,
-      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bizno, base64 }) },
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [companyKey.name]: company, base64 }) },
       READ_TIMEOUT_MS,
+      unwrap,
     );
     if ("message" in r) return r;
     const { res, body } = r;
@@ -209,8 +222,8 @@ export function createChecklistClient({ api, biznoOfRow }: ChecklistClientOption
     companyName: string | undefined,
     format: "pdf" | "png",
   ): Promise<ChecklistSheetResult> {
-    const bizno = biznoOfRow(row);
-    if (!bizno) return { ok: false, message: NO_BIZNO };
+    const company = companyKey.of(row);
+    if (!company) return { ok: false, message: companyKey.missing };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PDF_TIMEOUT_MS);
     try {
@@ -218,7 +231,7 @@ export function createChecklistClient({ api, biznoOfRow }: ChecklistClientOption
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          bizno,
+          [companyKey.name]: company,
           answers,
           format,
           ...(companyName ? { companyName } : {}),
@@ -235,8 +248,8 @@ export function createChecklistClient({ api, biznoOfRow }: ChecklistClientOption
         }
         return { ok: false, message: PDF_FAILED };
       }
-      const body = (await res.json().catch(() => null)) as ApiBody | null;
-      return failureOf(res, isRecord(body) ? body : null, PDF_FAILED);
+      const body: unknown = await res.json().catch(() => null);
+      return failureOf(res, isRecord(body) ? unwrap(body) : null, PDF_FAILED);
     } catch (e) {
       return { ok: false, message: e instanceof Error && e.name === "AbortError" ? TIMEOUT_MESSAGE : PDF_FAILED };
     } finally {
