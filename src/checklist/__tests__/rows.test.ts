@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { formFromAnswers, type ChecklistForm } from "../form-state";
 import {
   addRow,
+  cleanCountText,
   dropBlankRows,
   joinMonth,
+  parseCountText,
   pickRowOption,
   removeRow,
   rowErrorKey,
@@ -89,4 +91,27 @@ describe("빈 줄 버리기", () => {
 
 it("줄 안 칸의 오류 이름은 서버와 같이 0부터 센다", () => {
   expect(rowErrorKey(LOANS, 0, "borrowedAt")).toBe("loans.0.borrowedAt");
+});
+
+describe("숫자 칸에 적은 글 다듬기 — 금액이 조용히 다른 숫자로 바뀌지 않는다", () => {
+  it.each([
+    ["", ""],
+    ["5000", "5000"],
+    ["1,000,000", "1000000"],
+    [" 12 000 ", "12000"],
+    ["5,000\n", "5000"],
+  ])("쉼표와 빈칸만 뺀다: %j → %j", (text, want) => {
+    expect(cleanCountText(text)).toBe(want);
+  });
+
+  it.each(["1억 500만원", "2억", "3250.5", "5,000.00", "-500", "５０００", "약 3000"])(
+    "숫자 아닌 글자가 섞이면 적은 글을 그대로 두고 저장 때 오류를 낸다: %j",
+    (text) => {
+      expect(cleanCountText(text)).toBe(text);
+      expect(parseCountText(cleanCountText(text), { min: 0, max: 99999999 }, "policy-fund")).toEqual({
+        value: null,
+        error: "0에서 99999999 사이 숫자로 적어 주세요.",
+      });
+    },
+  );
 });

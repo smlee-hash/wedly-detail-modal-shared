@@ -393,6 +393,10 @@ export function mergeAnswersIntoForm(spec: ChecklistSpec, form: ChecklistForm, a
   const next: ChecklistForm = { ...form, values: { ...form.values }, intText: { ...form.intText }, ymText: { ...form.ymText } };
   for (const q of allQuestions(spec)) {
     if (q.type === "rows" || q.cells.every((id) => file.values[id] === null)) continue;
+    // 파일의 답이 폼과 다르면 지금 켜진 선택지가 함께 적은 칸부터 비운다(pickOne 과 같다).
+    if (q.type === "one" && q.cells.some((id) => file.values[id] !== form.values[id])) {
+      for (const o of q.options ?? []) if (isOptionSelected(o, form)) for (const id of Object.keys(o.set)) next.values[id] = null;
+    }
     for (const id of q.cells) {
       next.values[id] = file.values[id];
       if (id in file.intText) next.intText[id] = file.intText[id];

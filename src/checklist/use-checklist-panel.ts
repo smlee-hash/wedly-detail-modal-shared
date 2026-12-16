@@ -27,6 +27,7 @@ import {
   type ChecklistForm,
 } from "./form-state";
 import { dropBlankRows } from "./rows";
+import { changedShared } from "./shared-cells";
 
 export type PanelMsg = { kind: "ok" | "no" | "info"; text: string } | null;
 export type PanelErrs = { byField: Record<string, string>; general: string };
@@ -110,10 +111,10 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
   /** 서버가 마지막으로 알려 준 공유 값 — 「되돌리기」가 쓴다. */
   const sharedValues = useRef<ChecklistShared | null>(null);
   /** 지금 값 — row 는 앱마다 업체를 정하는 칸이 달라(사업자번호·줄 번호) 통째로 통로에 넘긴다. 새 객체로 와도 다시 부르지 않게 ref 로 읽는다. */
-  const latest = useRef({ spec, form, saved, row });
+  const latest = useRef({ spec, form, saved, row, conflict });
 
   useEffect(() => {
-    latest.current = { spec, form, saved, row };
+    latest.current = { spec, form, saved, row, conflict };
   });
 
   useEffect(() => {
@@ -191,6 +192,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
       const nowSpec = now.spec;
       if (!nowSpec || !now.form) return;
       const shared = r.shared ?? null;
+      if (now.conflict) return setConflict({ saved: r.saved, shared }); // 충돌을 고르기 전에는 폼도 저장 기준도 그대로 둔다
       if (!touched.current) {
         sharedValues.current = shared;
         setSpec(r.spec);
@@ -201,9 +203,11 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
       }
       if ((now.saved?.savedAt ?? null) !== (r.saved?.savedAt ?? null)) return;
       // 저장 기록도 함께 바꾼다 — 서버가 함께 쓰는 답을 덮어 준 새 기록이라, 옛 것을 두면 「되돌리기」가 옛 답을 되살린다.
+      // 폼에는 정말 바뀐 답만 덮는다 — 시각만 새로워진 답까지 덮으면 저장하지 않은 답이 사라진다.
+      const changed = changedShared(nowSpec, { saved: now.saved, shared: sharedValues.current }, { saved: r.saved, shared });
       sharedValues.current = shared;
       setSaved(r.saved);
-      setForm((f) => (f ? applySharedValues(nowSpec, f, shared) : f));
+      setForm((f) => (f ? applySharedValues(nowSpec, f, changed) : f));
       setSharedAt(shared?.at ?? null);
     });
   }, [hasBiz, client]);
@@ -478,7 +482,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
     restored,
     menuOpen,
     reportNote: saved && saved.report?.message && (saved.report.status === "invalid" || saved.report.status === "error") ? saved.report.message : null,
-    // 숫자 칸이 숫자만 받고 자릿수·폭을 max 로 정하는 것은 큰 창(정책자금)뿐이다 — 기업인증 숫자 칸은 지금 그대로.
+    // 숫자 칸이 쉼표·빈칸을 빼 주고 자릿수·폭을 max 로 정하는 것은 큰 창(정책자금)뿐이다 — 기업인증 숫자 칸은 지금 그대로.
     digitsOnly: config.size === "large",
     closeDialog,
     toggleMenu: () => setSheetMenuOpen((v) => !v),

@@ -189,6 +189,15 @@ export function cleanFormRows(q: RowsQuestion, raw: unknown): FormRow[] {
   return Array.isArray(raw) ? raw.map((line) => cleanFormRow(q, line)) : [];
 }
 
+/**
+ * 숫자 칸에 적거나 붙여 넣은 글 — 쉼표와 빈칸만 뺀다. 숫자 아닌 글자가 섞이면 적은 글을 그대로 돌려준다.
+ * 글자만 걸러 내면 「1억 500만원」이 1500 으로, 「3250.5」가 32505 로 조용히 저장된다. 그대로 두면 저장 때 빨간 글로 알린다.
+ */
+export function cleanCountText(text: string): string {
+  const bare = text.replace(/[,\s]/g, "");
+  return /^\d*$/.test(bare) ? bare : text;
+}
+
 /** 숫자 칸 글자 → 정수. 범위 오류 글은 종류마다 다르다(기업인증 "0~999 사이", 정책자금 "0에서 999 사이"). */
 export function parseCountText(text: string, spec: { min?: number; max?: number }, kind: ChecklistKind): ParsedText {
   const n = /^\d+$/.test(text) ? Number(text) : NaN;

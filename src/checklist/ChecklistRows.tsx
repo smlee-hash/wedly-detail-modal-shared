@@ -8,6 +8,7 @@ import type { PanelStyles } from "./panel-styles";
 import type { ChecklistForm } from "./form-state";
 import {
   addRow,
+  cleanCountText,
   joinMonth,
   pickRowOption,
   removeRow,
@@ -28,7 +29,7 @@ export type QuestionCtx = {
   /** 저장·읽기 중이면 모든 입력과 줄 단추를 잠근다. */
   busy: boolean;
   styles: PanelStyles;
-  /** 숫자 칸이 숫자 아닌 글자를 걸러 내고 자릿수·폭을 질문의 max 로 정하는가. */
+  /** 숫자 칸이 쉼표·빈칸을 빼 주고 자릿수·폭을 질문의 max 로 정하는가. */
   digitsOnly: boolean;
   byField: Record<string, string>;
   uid: string;
@@ -65,8 +66,9 @@ type IntInputProps = {
 };
 
 /**
- * 숫자 칸 하나 — 기업인증은 지금 그대로(3자리·76px·글자 거르지 않음), 정책자금은 max 자릿수·폭 76/104px·숫자만.
+ * 숫자 칸 하나 — 기업인증은 지금 그대로(3자리·76px·글자 거르지 않음), 정책자금은 max 자릿수·폭 76/104px·쉼표와 빈칸만 뺀다.
  * 정책자금 칸에는 maxLength 를 주지 않는다 — 브라우저가 「1,000,000」을 먼저 잘라 다른 숫자가 된다. 자릿수를 넘으면 앞 값을 둔다.
+ * 숫자 아닌 글자가 섞인 글은 그대로 보여 주고 저장 때 빨간 글로 알린다(cleanCountText).
  */
 export function IntInput({ styles, digitsOnly, value, max, disabled, bad, errId, onText }: IntInputProps) {
   const digits = digitsOnly && max !== undefined ? String(max).length : null;
@@ -82,8 +84,9 @@ export function IntInput({ styles, digitsOnly, value, max, disabled, bad, errId,
       aria-invalid={bad}
       aria-describedby={bad ? errId : undefined}
       onChange={(e) => {
-        const next = digitsOnly ? onlyDigits(e.target.value) : e.target.value;
-        if (digits === null || next.length <= digits) onText(next);
+        const next = digitsOnly ? cleanCountText(e.target.value) : e.target.value;
+        const tooLong = digits !== null && next.length > digits && onlyDigits(next) === next;
+        if (!tooLong) onText(next);
       }}
       className={`${styles.input} ${bad ? styles.inputBad : styles.inputOk} ${width} text-right`}
     />
