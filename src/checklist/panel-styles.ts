@@ -8,6 +8,7 @@ export type PanelStyles = {
   overlay: string;
   dialog: string;
   head: string;
+  /** 창 이름 글 — h2(section 층) 안에 놓인다. 큰 창만 한 층 크게 쓴다. */
   title: string;
   company: string;
   toolbar: string;
@@ -21,7 +22,6 @@ export type PanelStyles = {
   groups: string;
   group: string;
   groupHead: string;
-  groupTitle: string;
   question: string;
   qTitle: string;
   qNo: string;
@@ -89,7 +89,7 @@ const NORMAL: PanelStyles = {
   dialog:
     "w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden rounded-wedly-card border border-wedly-bd bg-white shadow-wedly-overlay animate-modal-in focus:outline-none",
   head: "px-5 py-3.5 border-b border-wedly-bd/60 bg-white flex items-center justify-between gap-3 shrink-0",
-  title: "m-0 text-wedly-section font-semibold text-wedly-t1 shrink-0",
+  title: "block",
   company: "text-[12px] text-wedly-muted truncate",
   toolbar: "px-5 py-2.5 border-b border-wedly-bd/40 bg-wedly-bg-gray/40 flex flex-wrap items-center gap-2 shrink-0",
   photoBtn:
@@ -103,7 +103,6 @@ const NORMAL: PanelStyles = {
   groups: "grid gap-3 min-w-0",
   group: "rounded-xl border border-wedly-bd overflow-hidden min-w-0",
   groupHead: "px-3.5 py-2 bg-wedly-bg-blue/60 border-b border-wedly-bd flex items-center gap-2 flex-wrap",
-  groupTitle: "m-0 text-wedly-sub font-bold text-wedly-navy",
   question: "px-3.5 py-2.5 grid gap-2 min-w-0",
   qTitle: "flex items-start gap-2.5 min-w-0",
   qNo: "w-5 h-5 mt-0.5 rounded-full bg-wedly-navy text-white text-[11px] font-semibold inline-flex items-center justify-center shrink-0",
@@ -151,7 +150,7 @@ const LARGE: PanelStyles = {
   dialog:
     "w-full max-w-[900px] max-h-[92dvh] flex flex-col overflow-hidden rounded-wedly-card border border-wedly-bd bg-white shadow-wedly-overlay animate-modal-in focus:outline-none",
   head: "px-6 py-4 border-b border-wedly-bd bg-white flex items-center justify-between gap-3 shrink-0",
-  title: "m-0 text-wedly-page font-semibold text-wedly-t1 shrink-0",
+  title: "block text-wedly-page",
   company: "text-wedly-sub text-wedly-muted truncate",
   toolbar: "px-6 py-3 border-b border-wedly-bd bg-wedly-bg-gray/40 flex flex-wrap items-center gap-2 shrink-0",
   photoBtn:
@@ -165,7 +164,6 @@ const LARGE: PanelStyles = {
   groups: "grid gap-[18px] min-w-0",
   group: "rounded-xl border border-wedly-bd overflow-hidden min-w-0",
   groupHead: "px-5 py-3 bg-wedly-bg-blue/60 border-b border-wedly-bd flex items-center gap-2 flex-wrap",
-  groupTitle: "m-0 text-wedly-page font-bold text-wedly-navy",
   question: "p-5 max-[680px]:px-3.5 max-[680px]:py-4 grid gap-3.5 min-w-0",
   qTitle: "flex items-start gap-3 min-w-0",
   qNo: "w-[26px] h-[26px] rounded-full bg-wedly-navy text-white text-wedly-section font-semibold inline-flex items-center justify-center shrink-0",

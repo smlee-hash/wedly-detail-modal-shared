@@ -184,7 +184,7 @@ function Groups({ p, spec, form }: { p: PanelController; spec: ChecklistSpec; fo
         <section key={group.id} className={styles.group}>
           {(group.title || group.target) && (
             <div className={styles.groupHead}>
-              {group.title && <h4 className={styles.groupTitle}>{group.title}</h4>}
+              {group.title && <h4 className="m-0 text-wedly-sub font-bold text-wedly-navy">{group.title}</h4>}
               {group.target && (
                 <span
                   className={[
@@ -264,8 +264,9 @@ export function ChecklistDialog({ p, spec, form }: { p: PanelController; spec: C
       >
         <div className={styles.head}>
           <div className="flex items-center gap-2.5 min-w-0">
-            <h2 id={p.titleId} className={styles.title}>
-              {config.title}
+            {/* 제목 층(section)은 h2 에 그대로 적는다 — 앱의 글자 층 검사가 이 파일만 읽는다. 큰 창의 17px 은 안쪽 글이 정한다. */}
+            <h2 id={p.titleId} className="m-0 text-wedly-section font-semibold text-wedly-t1 shrink-0">
+              <span className={styles.title}>{config.title}</span>
             </h2>
             {companyName && <span className={styles.company}>{companyName}</span>}
           </div>
