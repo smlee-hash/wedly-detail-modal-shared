@@ -1,0 +1,235 @@
+// 업체 상세창 체크리스트(노션 NO.818·NO.1003) — 화면 쪽 통로.
+// 앱마다 다른 것(API 주소·사업자번호를 찾는 법)은 createChecklistClient 로 받는다.
+import { isChecklistSaved, isChecklistSpec, isRecord, parseChecklistAnswers } from "./guards";
+import type { ChecklistAnswers, ChecklistFieldError, ChecklistSaved, ChecklistSpec } from "./types";
+
+const FAILED = "체크리스트를 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+const SPEC_REFRESH = "질문지 양식이 바뀌었습니다. 화면을 새로 고쳐 주세요.";
+const PDF_FAILED = "질문지 문서를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.";
+const NO_BIZNO = "사업자번호가 있는 고객만 체크리스트를 쓸 수 있습니다.";
+const FORBIDDEN_FALLBACK = "이 고객을 열람할 권한이 없습니다.";
+const GET_TIMEOUT_MS = 20_000;
+const WRITE_TIMEOUT_MS = 50_000;
+const READ_TIMEOUT_MS = 55_000;
+const PDF_TIMEOUT_MS = 40_000;
+const TIMEOUT_MESSAGE = "응답이 너무 오래 걸립니다. 잠시 후 다시 시도해 주세요.";
+const MAX_LISTED = 40;
+
+export type ChecklistFailure = {
+  ok: false;
+  message: string;
+  errors?: string[];
+  fieldErrors?: ChecklistFieldError[];
+  code?: "CHECKLIST_CHANGED" | "FORBIDDEN";
+  saved?: ChecklistSaved | null;
+};
+export type ChecklistLoadResult = { ok: true; spec: ChecklistSpec; saved: ChecklistSaved | null } | ChecklistFailure;
+export type ChecklistSaveResult = { ok: true; saved: ChecklistSaved } | ChecklistFailure;
+export type ChecklistReadResult = { ok: true; answers: ChecklistAnswers } | ChecklistFailure;
+export type ChecklistSheetResult = { ok: true; blob: Blob } | ChecklistFailure;
+
+type ApiBody = {
+  ok?: unknown;
+  error?: unknown;
+  spec?: unknown;
+  saved?: unknown;
+  answers?: unknown;
+  errors?: unknown;
+  fieldErrors?: unknown;
+  code?: unknown;
+};
+
+export function companyNameOfRow(row: Record<string, unknown>): string | undefined {
+  for (const key of ["02상호명", "01업체명", "업체명", "상호", "상호명", "회사명", "companyName", "name"]) {
+    const v = row[key];
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return undefined;
+}
+
+function cleanErrors(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out = raw.filter((e): e is string => typeof e === "string" && e.length > 0).slice(0, MAX_LISTED);
+  return out.length > 0 ? out : undefined;
+}
+
+function cleanFieldErrors(raw: unknown): ChecklistFieldError[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ChecklistFieldError[] = [];
+  for (const e of raw) {
+    if (isRecord(e) && typeof e.field === "string" && typeof e.message === "string") {
+      out.push({ field: e.field, message: e.message });
+      if (out.length >= MAX_LISTED) break;
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function failureOf(res: Response, body: ApiBody | null, fallback = FAILED): ChecklistFailure {
+  const forbidden = res.status === 403;
+  const rawErr = body?.error;
+  const errMsg =
+    typeof rawErr === "string" && rawErr
+      ? rawErr
+      : isRecord(rawErr) && typeof rawErr.message === "string" && rawErr.message
+        ? rawErr.message
+        : null;
+  const message = errMsg ?? (forbidden ? FORBIDDEN_FALLBACK : fallback);
+  const errors = cleanErrors(body?.errors);
+  const fieldErrors = cleanFieldErrors(body?.fieldErrors);
+  const changed = body?.code === "CHECKLIST_CHANGED";
+  const changedSaved = body?.saved;
+  return {
+    ok: false,
+    message,
+    ...(errors ? { errors } : {}),
+    ...(fieldErrors ? { fieldErrors } : {}),
+    ...(forbidden ? { code: "FORBIDDEN" as const } : {}),
+    ...(changed ? { code: "CHECKLIST_CHANGED" as const, saved: isChecklistSaved(changedSaved) ? changedSaved : null } : {}),
+  };
+}
+
+async function call(url: string, init: RequestInit, timeoutMs: number): Promise<{ res: Response; body: ApiBody | null } | ChecklistFailure> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, cache: "no-store", signal: controller.signal });
+    const body = (await res.json().catch(() => null)) as ApiBody | null;
+    return { res, body: isRecord(body) ? body : null };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error && e.name === "AbortError" ? TIMEOUT_MESSAGE : FAILED };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+type ChecklistRow = Record<string, unknown>;
+
+export type ChecklistClientOptions = {
+  /** 이 종류의 API 주소(예: "/api/cert-checklist") — 채우기는 /read, 문서는 /pdf 를 붙여 쓴다. */
+  api: string;
+  /** 업체 줄에서 사업자번호 10자리를 찾는다(없으면 빈 글). */
+  biznoOfRow: (row: ChecklistRow) => string;
+};
+
+export type ChecklistClient = {
+  biznoOfRow: (row: ChecklistRow) => string;
+  loadChecklist: (row: ChecklistRow) => Promise<ChecklistLoadResult>;
+  saveChecklist: (
+    row: ChecklistRow,
+    answers: ChecklistAnswers,
+    fileName: string | null,
+    baseSavedAt: string | null,
+  ) => Promise<ChecklistSaveResult>;
+  readChecklistFile: (row: ChecklistRow, base64: string) => Promise<ChecklistReadResult>;
+  fetchChecklistSheet: (
+    row: ChecklistRow,
+    answers: ChecklistAnswers | null,
+    companyName: string | undefined,
+    format: "pdf" | "png",
+  ) => Promise<ChecklistSheetResult>;
+};
+
+export function createChecklistClient({ api, biznoOfRow }: ChecklistClientOptions): ChecklistClient {
+  async function loadChecklist(row: Record<string, unknown>): Promise<ChecklistLoadResult> {
+    const bizno = biznoOfRow(row);
+    if (!bizno) return { ok: false, message: NO_BIZNO };
+    const r = await call(`${api}?bizno=${bizno}`, { method: "GET" }, GET_TIMEOUT_MS);
+    if ("message" in r) return r;
+    const { res, body } = r;
+    if (res.ok && body?.ok === true) {
+      const spec = body.spec;
+      const saved = body.saved;
+      if (!isChecklistSpec(spec)) return { ok: false, message: SPEC_REFRESH };
+      if (saved === null || isChecklistSaved(saved)) return { ok: true, spec, saved };
+    }
+    return failureOf(res, body);
+  }
+
+  async function saveChecklist(
+    row: Record<string, unknown>,
+    answers: ChecklistAnswers,
+    fileName: string | null,
+    baseSavedAt: string | null,
+  ): Promise<ChecklistSaveResult> {
+    const bizno = biznoOfRow(row);
+    if (!bizno) return { ok: false, message: NO_BIZNO };
+    const r = await call(
+      api,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bizno, answers, baseSavedAt, ...(fileName ? { fileName } : {}) }),
+      },
+      WRITE_TIMEOUT_MS,
+    );
+    if ("message" in r) return r;
+    const { res, body } = r;
+    if (res.ok && body?.ok === true) {
+      const saved = body.saved;
+      if (isChecklistSaved(saved)) return { ok: true, saved };
+    }
+    return failureOf(res, body);
+  }
+
+  async function readChecklistFile(row: Record<string, unknown>, base64: string): Promise<ChecklistReadResult> {
+    const bizno = biznoOfRow(row);
+    if (!bizno) return { ok: false, message: NO_BIZNO };
+    const r = await call(
+      `${api}/read`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bizno, base64 }) },
+      READ_TIMEOUT_MS,
+    );
+    if ("message" in r) return r;
+    const { res, body } = r;
+    if (res.ok && body?.ok === true) {
+      const answers = parseChecklistAnswers(body.answers);
+      if (answers) return { ok: true, answers };
+    }
+    return failureOf(res, body);
+  }
+
+  /** 질문지 PDF 또는 인쇄용 PNG 바이너리를 받는다(저장 전 답 그대로 · 빈 질문지 가능). */
+  async function fetchChecklistSheet(
+    row: Record<string, unknown>,
+    answers: ChecklistAnswers | null,
+    companyName: string | undefined,
+    format: "pdf" | "png",
+  ): Promise<ChecklistSheetResult> {
+    const bizno = biznoOfRow(row);
+    if (!bizno) return { ok: false, message: NO_BIZNO };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PDF_TIMEOUT_MS);
+    try {
+      const res = await fetch(`${api}/pdf`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bizno,
+          answers,
+          format,
+          ...(companyName ? { companyName } : {}),
+        }),
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const ct = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+        const want = format === "png" ? "image/png" : "application/pdf";
+        if (ct === want) {
+          const blob = await res.blob();
+          if (blob.size > 0) return { ok: true, blob };
+        }
+        return { ok: false, message: PDF_FAILED };
+      }
+      const body = (await res.json().catch(() => null)) as ApiBody | null;
+      return failureOf(res, isRecord(body) ? body : null, PDF_FAILED);
+    } catch (e) {
+      return { ok: false, message: e instanceof Error && e.name === "AbortError" ? TIMEOUT_MESSAGE : PDF_FAILED };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return { biznoOfRow, loadChecklist, saveChecklist, readChecklistFile, fetchChecklistSheet };
+}
