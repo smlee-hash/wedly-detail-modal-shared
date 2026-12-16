@@ -16,6 +16,8 @@ export type ChecklistDraft = {
   form: ChecklistForm;
   /** 적을 때 부품이 알던 저장 기록(없으면 null) — 서버 기록과 견주어 그 사이 다른 사람이 저장했는지 가린다. */
   saved: ChecklistSaved | null;
+  /** 적을 때 부품이 알던 공유 시각(공유 값이 없으면 필드 없음) — 그 사이 공유 값이 바뀌었는지 가린다. */
+  sharedAt?: string;
   /** 엑셀로 채운 경우의 파일 이름. */
   fileName: string | null;
 };
@@ -94,11 +96,15 @@ export type RestoreDecision =
    */
   | { kind: "conflict"; draft: ChecklistDraft; saved: ChecklistSaved | null; serverSaved: ChecklistSaved | null };
 
-/** 처음 불러오기가 성공했을 때 초안을 어떻게 되살릴지 정한다 — 저장 시각(savedAt)이 같은지만 본다(둘 다 기록 없음도 같음). */
-export function restoreDecision(draft: ChecklistDraft | null, serverSaved: ChecklistSaved | null): RestoreDecision {
+/** 처음 불러오기가 성공했을 때 초안을 어떻게 되살릴지 정한다 — 저장 시각(savedAt)과 공유 시각(sharedAt)이 둘 다 같은지만 본다(둘 다 기록 없음도 같음). */
+export function restoreDecision(
+  draft: ChecklistDraft | null,
+  serverSaved: ChecklistSaved | null,
+  serverSharedAt: string | null = null,
+): RestoreDecision {
   if (!draft) return { kind: "none" };
-  const draftAt = draft.saved?.savedAt ?? null;
-  const serverAt = serverSaved?.savedAt ?? null;
-  if (draftAt === serverAt) return { kind: "same", draft, saved: serverSaved };
+  const sameSaved = (draft.saved?.savedAt ?? null) === (serverSaved?.savedAt ?? null);
+  const sameShared = (draft.sharedAt ?? null) === serverSharedAt;
+  if (sameSaved && sameShared) return { kind: "same", draft, saved: serverSaved };
   return { kind: "conflict", draft, saved: draft.saved, serverSaved };
 }
