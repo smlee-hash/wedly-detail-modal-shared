@@ -1,7 +1,7 @@
 // 업체 상세창 체크리스트(노션 NO.818·NO.1003) — 화면 쪽 통로.
 // 앱마다 다른 것(API 주소·사업자번호를 찾는 법)은 createChecklistClient 로 받는다.
-import { isChecklistSaved, isChecklistSpec, isRecord, parseChecklistAnswers } from "./guards";
-import type { ChecklistAnswers, ChecklistFieldError, ChecklistSaved, ChecklistSpec } from "./types";
+import { isChecklistSaved, isChecklistSpec, isRecord, parseChecklistAnswers, parseChecklistShared } from "./guards";
+import type { ChecklistAnswers, ChecklistFieldError, ChecklistSaved, ChecklistShared, ChecklistSpec } from "./types";
 
 const FAILED = "체크리스트를 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.";
 const SPEC_REFRESH = "질문지 양식이 바뀌었습니다. 화면을 새로 고쳐 주세요.";
@@ -22,8 +22,12 @@ export type ChecklistFailure = {
   fieldErrors?: ChecklistFieldError[];
   code?: "CHECKLIST_CHANGED" | "FORBIDDEN";
   saved?: ChecklistSaved | null;
+  /** CHECKLIST_CHANGED 일 때 서버가 가진 공유 값(없으면 필드 없음). */
+  shared?: ChecklistShared;
 };
-export type ChecklistLoadResult = { ok: true; spec: ChecklistSpec; saved: ChecklistSaved | null } | ChecklistFailure;
+export type ChecklistLoadResult =
+  | { ok: true; spec: ChecklistSpec; saved: ChecklistSaved | null; shared?: ChecklistShared }
+  | ChecklistFailure;
 export type ChecklistSaveResult = { ok: true; saved: ChecklistSaved } | ChecklistFailure;
 export type ChecklistReadResult = { ok: true; answers: ChecklistAnswers } | ChecklistFailure;
 export type ChecklistSheetResult = { ok: true; blob: Blob } | ChecklistFailure;
@@ -33,6 +37,7 @@ type ApiBody = {
   error?: unknown;
   spec?: unknown;
   saved?: unknown;
+  shared?: unknown;
   answers?: unknown;
   errors?: unknown;
   fieldErrors?: unknown;
@@ -79,6 +84,7 @@ function failureOf(res: Response, body: ApiBody | null, fallback = FAILED): Chec
   const fieldErrors = cleanFieldErrors(body?.fieldErrors);
   const changed = body?.code === "CHECKLIST_CHANGED";
   const changedSaved = body?.saved;
+  const shared = changed ? parseChecklistShared(body?.shared) : null;
   return {
     ok: false,
     message,
@@ -86,6 +92,7 @@ function failureOf(res: Response, body: ApiBody | null, fallback = FAILED): Chec
     ...(fieldErrors ? { fieldErrors } : {}),
     ...(forbidden ? { code: "FORBIDDEN" as const } : {}),
     ...(changed ? { code: "CHECKLIST_CHANGED" as const, saved: isChecklistSaved(changedSaved) ? changedSaved : null } : {}),
+    ...(shared ? { shared } : {}),
   };
 }
 
@@ -103,27 +110,29 @@ async function call(url: string, init: RequestInit, timeoutMs: number): Promise<
   }
 }
 
-type ChecklistRow = Record<string, unknown>;
+type CompanyRow = Record<string, unknown>;
 
 export type ChecklistClientOptions = {
   /** 이 종류의 API 주소(예: "/api/cert-checklist") — 채우기는 /read, 문서는 /pdf 를 붙여 쓴다. */
   api: string;
   /** 업체 줄에서 사업자번호 10자리를 찾는다(없으면 빈 글). */
-  biznoOfRow: (row: ChecklistRow) => string;
+  biznoOfRow: (row: CompanyRow) => string;
 };
 
 export type ChecklistClient = {
-  biznoOfRow: (row: ChecklistRow) => string;
-  loadChecklist: (row: ChecklistRow) => Promise<ChecklistLoadResult>;
+  biznoOfRow: (row: CompanyRow) => string;
+  loadChecklist: (row: CompanyRow) => Promise<ChecklistLoadResult>;
+  /** baseSharedAt 은 안 주면(undefined) 서버로 보내지 않는다 — 기업인증은 공유 값이 없다. */
   saveChecklist: (
-    row: ChecklistRow,
+    row: CompanyRow,
     answers: ChecklistAnswers,
     fileName: string | null,
     baseSavedAt: string | null,
+    baseSharedAt?: string | null,
   ) => Promise<ChecklistSaveResult>;
-  readChecklistFile: (row: ChecklistRow, base64: string) => Promise<ChecklistReadResult>;
+  readChecklistFile: (row: CompanyRow, base64: string) => Promise<ChecklistReadResult>;
   fetchChecklistSheet: (
-    row: ChecklistRow,
+    row: CompanyRow,
     answers: ChecklistAnswers | null,
     companyName: string | undefined,
     format: "pdf" | "png",
@@ -141,7 +150,10 @@ export function createChecklistClient({ api, biznoOfRow }: ChecklistClientOption
       const spec = body.spec;
       const saved = body.saved;
       if (!isChecklistSpec(spec)) return { ok: false, message: SPEC_REFRESH };
-      if (saved === null || isChecklistSaved(saved)) return { ok: true, spec, saved };
+      if (saved === null || isChecklistSaved(saved)) {
+        const shared = parseChecklistShared(body.shared);
+        return { ok: true, spec, saved, ...(shared ? { shared } : {}) };
+      }
     }
     return failureOf(res, body);
   }
@@ -151,6 +163,7 @@ export function createChecklistClient({ api, biznoOfRow }: ChecklistClientOption
     answers: ChecklistAnswers,
     fileName: string | null,
     baseSavedAt: string | null,
+    baseSharedAt?: string | null,
   ): Promise<ChecklistSaveResult> {
     const bizno = biznoOfRow(row);
     if (!bizno) return { ok: false, message: NO_BIZNO };
@@ -159,7 +172,7 @@ export function createChecklistClient({ api, biznoOfRow }: ChecklistClientOption
       {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bizno, answers, baseSavedAt, ...(fileName ? { fileName } : {}) }),
+        body: JSON.stringify({ bizno, answers, baseSavedAt, ...(baseSharedAt !== undefined ? { baseSharedAt } : {}), ...(fileName ? { fileName } : {}) }),
       },
       WRITE_TIMEOUT_MS,
     );
