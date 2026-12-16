@@ -397,7 +397,10 @@ export function mergeAnswersIntoForm(spec: ChecklistSpec, form: ChecklistForm, a
     if (q.type === "one" && q.cells.some((id) => file.values[id] !== form.values[id])) {
       for (const o of q.options ?? []) if (isOptionSelected(o, form)) for (const id of Object.keys(o.set)) next.values[id] = null;
     }
+    // keepOthers 질문은 켜 둔 「예」만 파일 것으로 바꾼다 — 기업인증에 적어 둔 「없음」은 화면에 안 보이므로 지우지 않는다(toggleMany 와 같다).
+    const on = q.keepOthers ? positiveCells(q, next.values) : q.cells;
     for (const id of q.cells) {
+      if (file.values[id] === null && !on.includes(id)) continue;
       next.values[id] = file.values[id];
       if (id in file.intText) next.intText[id] = file.intText[id];
       if (id in file.ymText) next.ymText[id] = file.ymText[id];
