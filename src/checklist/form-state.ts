@@ -1,14 +1,17 @@
 // 체크리스트(노션 NO.818·NO.1003) — 질문지 정본 기반 폼 상태·변환·검사(순수 모듈, React 없음).
 // 화면에 질문 글·선택지 글을 하드코딩하지 않고 spec(groups·questions·options·cells)으로만 동작한다.
-// 정책자금 여러 줄 질문의 줄 조작·변환은 rows.ts, 저장 요약 글은 summary.ts, 올릴 파일 검사는 upload-file.ts 에 있다.
+// 정책자금 여러 줄 질문의 줄 조작·변환·조건부 보임은 rows.ts, 저장 요약 글은 summary.ts, 올릴 파일 검사는 upload-file.ts,
+// 오류를 칸에 붙이는 글은 field-errors.ts 에 있다.
+import { alignLeads, optionOn, positiveCells } from "./follow";
 import { isRecord } from "./guards";
-import { buildFormRows, cleanFormRows, formRowsFromAnswers, isRowErrorField, isRowsQuestion, parseCountText, rowsQuestions, storedRowsFromForm, type FormRow } from "./rows";
+import { buildFormRows, cleanFormRows, formRowsFromAnswers, isQuestionShown, isRowsQuestion, parseCountText, rowsQuestions, storedRowsFromForm, type FormRow } from "./rows";
 import { todayKst } from "./summary";
 import type { ChecklistAnswers, ChecklistCell, ChecklistFieldError, ChecklistOption, ChecklistOptionValue, ChecklistQuestion } from "./types";
-import type { ChecklistRow, ChecklistShared, ChecklistSpec, ChecklistValue } from "./types";
+import type { ChecklistRow, ChecklistSaved, ChecklistShared, ChecklistSpec, ChecklistValue } from "./types";
 
 export { MAX_CHECKLIST_MEDIA_BYTES, MAX_EXCEL_BYTES, checkChecklistUploadFile, checkExcelFile, isChecklistImageFile } from "./upload-file";
 export { reportStatusText, summaryLine, todayKst } from "./summary";
+export { fieldErrorMap, questionError } from "./field-errors";
 
 const STAFF_MAX = 40;
 
@@ -18,7 +21,6 @@ const MSG_PHONE = "연락처는 40자 이내로 적어 주세요.";
 const MSG_DATE_FUTURE = "확인 날짜가 오늘보다 뒤입니다.";
 const MSG_DATE_BAD = "확인 날짜를 달력에 있는 날짜(예: 2026-12-03)로 적어 주세요.";
 const MSG_MONTHS_BOTH = "년과 개월을 둘 다 적어 주세요.";
-const HEADER_FIELDS = new Set<string>(["checkedAt", "staff", "contactName", "position", "phone"]);
 
 export type ChecklistForm = {
   /** YYYY-MM-DD 또는 빈칸 */
@@ -52,11 +54,16 @@ export function allQuestions(spec: ChecklistSpec): ChecklistQuestion[] {
   return spec.groups.flatMap((g) => g.questions);
 }
 
-/** 선택(choice) 칸마다, 그 칸을 쓰는 선택지에 적힌 값 모음. */
+/**
+ * 선택(choice) 칸마다 받는 값 모음 — 그 칸을 쓰는 선택지(다른 질문의 선택지가 적는 값 포함)에 적힌 값,
+ * 그리고 질문의 alsoAccept(그 질문 칸이 선택지 없이도 받는 값, 예: 다른 체크리스트의 「모름」).
+ */
 function optionValuesByCell(spec: ChecklistSpec): Map<string, Set<ChecklistOptionValue>> {
   const out = new Map<string, Set<ChecklistOptionValue>>();
-  for (const opt of allQuestions(spec).flatMap((q) => q.options ?? [])) {
-    for (const [cid, v] of Object.entries(opt.set)) out.set(cid, (out.get(cid) ?? new Set<ChecklistOptionValue>()).add(v));
+  const add = (cid: string, v: ChecklistOptionValue) => out.set(cid, (out.get(cid) ?? new Set<ChecklistOptionValue>()).add(v));
+  for (const q of allQuestions(spec)) {
+    for (const opt of q.options ?? []) for (const [cid, v] of Object.entries(opt.set)) add(cid, v);
+    for (const v of q.alsoAccept ?? []) for (const cid of q.cells) add(cid, v);
   }
   return out;
 }
@@ -69,8 +76,7 @@ function allowedValue(c: ChecklistCell, v: ChecklistValue, allowed: Map<string, 
 
 /** 선택지가 현재 폼 상태에서 켜져 있는가 — set 의 모든 칸이 값과 같아야 켜짐. */
 export function isOptionSelected(opt: ChecklistOption, form: ChecklistForm): boolean {
-  const entries = Object.entries(opt.set);
-  return entries.length > 0 && entries.every(([k, v]) => form.values[k] === v);
+  return optionOn(opt, form.values);
 }
 
 /** 저장된 답(없으면 null)으로 폼 상태를 만든다. 정본에 없는 옛 칸 값은 버린다. */
@@ -101,8 +107,7 @@ export function formFromAnswers(spec: ChecklistSpec, answers: ChecklistAnswers |
       const id = q.cells[0];
       const v = values[id];
       intText[id] = typeof v === "number" && Number.isInteger(v) ? String(v) : "";
-      // 「모름」은 질문에 unknown 이 있을 때만 남긴다.
-      values[id] = typeof v === "number" && Number.isInteger(v) ? v : v === "unknown" && q.unknown !== undefined ? v : null;
+      values[id] = typeof v === "number" && Number.isInteger(v) ? v : null;
     } else if (q.type === "months") {
       const id = q.cells[0];
       const v = values[id];
@@ -177,11 +182,18 @@ export function sanitizeFormForSpec(spec: ChecklistSpec, raw: ChecklistForm): Ch
   };
 }
 
-/** one 질문 선택 — 고르면 그 질문의 칸을 모두 비우고 set 을 넣는다. 같은 걸 다시 누르면 비운다. */
+/**
+ * one 질문 선택 — 고르면 먼저 비우고 그 선택지의 set 을 넣는다. 같은 걸 다시 누르면 비우기만 한다.
+ * 비우는 칸은 그 질문 자기 칸과, 지금 켜져 있는 선택지가 적은 칸이다(「아니오」가 여러 칸을 적었다면 그 칸들).
+ * 켜진 선택지가 없으면 자기 칸만 비우므로 다른 체크리스트가 적어 둔 값은 남는다.
+ */
 export function pickOne(form: ChecklistForm, q: ChecklistQuestion, opt: ChecklistOption): ChecklistForm {
   const was = isOptionSelected(opt, form);
   const next = { ...form.values };
   for (const cid of q.cells) next[cid] = null;
+  for (const o of q.options ?? []) {
+    if (isOptionSelected(o, form)) for (const cid of Object.keys(o.set)) next[cid] = null;
+  }
   if (!was) {
     for (const [k, v] of Object.entries(opt.set)) next[k] = v;
   }
@@ -193,13 +205,16 @@ export function pickOne(form: ChecklistForm, q: ChecklistQuestion, opt: Checklis
  * - 이미 켜져 있으면 그 선택지 set 칸을 null.
  * - alone 을 켜면 그 질문 칸을 모두 비우고 set.
  * - 보통 선택지를 켜면 먼저 「어느 보통 선택지에도 맞지 않는 칸」을 비우고 set.
+ * - 질문에 keepOthers 가 있으면(정책자금) 보통 선택지를 켜거나 꺼도 다른 칸을 지우지 않는다 — 지방세·4대보험료 답은
+ *   기업인증 체크리스트와 함께 쓰므로, 여기서 한 칸을 켜다 거기 적힌 「없음」까지 지우면 안 된다.
+ *   「없음」「모름」(alone)은 set 의 모든 칸이 맞아야 켜져 보이므로 다른 칸이 바뀌면 저절로 꺼진다.
  */
 export function toggleMany(form: ChecklistForm, q: ChecklistQuestion, opt: ChecklistOption): ChecklistForm {
   const was = isOptionSelected(opt, form);
   const next = { ...form.values };
   const normalOpts = (q.options ?? []).filter((o) => !o.alone);
   const clearStaleSiblings = () => {
-    for (const cid of q.cells) {
+    for (const cid of q.keepOthers ? [] : q.cells) {
       const curVal = next[cid];
       if (curVal === null || curVal === undefined) continue;
       const fitsAnyNormal = normalOpts.some((o) => Object.prototype.hasOwnProperty.call(o.set, cid) && o.set[cid] === curVal);
@@ -221,16 +236,9 @@ export function toggleMany(form: ChecklistForm, q: ChecklistQuestion, opt: Check
   return { ...form, values: next };
 }
 
-/** int 질문 입력 글자 바꾸기(검사는 저장·PDF 때). 「모름」이 켜져 있었으면 푼다. */
+/** int 질문 입력 글자 바꾸기(검사는 저장·PDF 때). */
 export function setIntText(form: ChecklistForm, cellId: string, text: string): ChecklistForm {
-  const values = form.values[cellId] === "unknown" ? { ...form.values, [cellId]: null } : form.values;
-  return { ...form, values, intText: { ...form.intText, [cellId]: text } };
-}
-
-/** int 질문의 「모름」 토글 — 켜면 값 "unknown"·입력 글자 비움, 끄면 빈칸(null). */
-export function toggleIntUnknown(form: ChecklistForm, cellId: string): ChecklistForm {
-  const next = form.values[cellId] === "unknown" ? null : "unknown";
-  return { ...form, values: { ...form.values, [cellId]: next }, intText: { ...form.intText, [cellId]: "" } };
+  return { ...form, intText: { ...form.intText, [cellId]: text } };
 }
 
 /** months 질문의 년/개월 입력 — 숫자를 적으면 alone 선택지(복무 안 함 = 0)가 꺼진다. */
@@ -300,11 +308,18 @@ export function answersFromForm(spec: ChecklistSpec, form: ChecklistForm, now: D
   }
 
   for (const q of allQuestions(spec)) {
+    if (!isQuestionShown(q, form)) {
+      // 조건이 안 맞아 숨은 질문은 칸 오류를 보지 않는다. 여러 줄은 답에 싣지 않는다 — 폼에는 창이 열린 동안 남아 다시 보이면 되살아난다.
+      // 여러 개 고르기는 「아니오」·「모름」처럼 다른 체크리스트와 함께 쓰는 값을 지우지 않고, 「예」로 켜 둔 칸만 비운다(서버가 거절한다).
+      if (isRowsQuestion(q)) rows[q.list] = [];
+      else if (q.type === "many") for (const id of positiveCells(q, values)) values[id] = null;
+      continue;
+    }
     if (q.type === "int") {
       const id = q.cells[0];
       const raw = (form.intText[id] ?? "").trim();
       if (raw === "") {
-        values[id] = form.values[id] === "unknown" && q.unknown !== undefined ? "unknown" : null;
+        values[id] = null;
         continue;
       }
       const parsed = parseCountText(raw, q, policy ? "policy-fund" : "cert");
@@ -402,7 +417,20 @@ export function applySharedValues(spec: ChecklistSpec, form: ChecklistForm, shar
     .filter((c) => c.kind !== "int" && c.kind !== "months" && Object.prototype.hasOwnProperty.call(shared.values, c.id))
     .map((c): [string, ChecklistValue] => [c.id, allowedValue(c, shared.values[c.id], allowed)])
     .filter(([id, v]) => form.values[id] !== v);
-  return changes.length > 0 ? { ...form, values: { ...form.values, ...Object.fromEntries(changes) } } : form;
+  if (changes.length === 0) return form;
+  const next = { ...form, values: { ...form.values, ...Object.fromEntries(changes) } };
+  // 값이 실제로 바뀐 칸이 있는 이어지는 질문만, 앞 질문의 답(예·아니오)을 칸 값에 맞춘다.
+  return alignLeads(spec, next, changes.map(([id]) => id));
+}
+
+/**
+ * 서버 기록으로 폼을 만든다. 저장 기록이 없으면 함께 쓰는 칸(shared)만 골라 둔다.
+ * 저장 기록이 있으면 서버가 함께 쓰는 칸을 이미 덮어 주므로, 덮인 칸에 앞 질문의 답(예·아니오)만 맞춘다
+ * (맞추지 않으면 「아니오」와 「예」로 켜진 칸이 함께 남아, 다시 저장할 때 다른 체크리스트의 답이 지워진다).
+ */
+export function formForServer(spec: ChecklistSpec, saved: ChecklistSaved | null, shared: ChecklistShared | null, now: Date = new Date()): ChecklistForm {
+  const base = formFromAnswers(spec, saved?.answers ?? null, now);
+  return saved && shared ? alignLeads(spec, base, Object.keys(shared.values)) : applySharedValues(spec, base, saved ? null : shared);
 }
 
 /** 답이 하나도 안 적혔는가(PDF·인쇄 때 빈 질문지로 보낼지 판단). 머리 칸이 없는 답은 그 칸을 빈 것으로 본다. */
@@ -434,46 +462,6 @@ export function buildChecklistPdfFilename(
     .trim()
     .slice(0, 40);
   return cleanCompany ? `${title}_${cleanCompany}_${ymd}.pdf` : `${title}_${ymd}.pdf`;
-}
-
-/** 서버·화면 검사 오류 → 질문/칸별 글(byField)과 전체 글(general). */
-export function fieldErrorMap(
-  fieldErrors: ChecklistFieldError[] | undefined,
-  spec?: ChecklistSpec,
-): { byField: Record<string, string>; general: string } {
-  const byField: Record<string, string> = {};
-  const general: string[] = [];
-  const visibleHeaders = spec ? new Set<string>(spec.header.map((h) => h.id)) : HEADER_FIELDS;
-  const rowQuestions = spec ? rowsQuestions(spec) : [];
-  const knownFields = spec
-    ? new Set<string>([...spec.cells.map((c) => c.id), ...allQuestions(spec).map((q) => q.id), ...rowQuestions.map((q) => q.list)])
-    : null;
-
-  for (const e of fieldErrors ?? []) {
-    const perField = HEADER_FIELDS.has(e.field)
-      ? visibleHeaders.has(e.field)
-      : e.field === "values" || e.field === "version" || e.field === "rows"
-        ? false
-        : knownFields
-          ? knownFields.has(e.field) || isRowErrorField(rowQuestions, e.field)
-          : true;
-    if (perField) {
-      if (!(e.field in byField)) byField[e.field] = e.message;
-    } else if (!general.includes(e.message)) {
-      general.push(e.message);
-    }
-  }
-  return { byField, general: general.join(" ") };
-}
-
-/** 질문 한 줄의 오류 찾기 — 질문 id(여러 줄 질문은 list 이름) 또는 그 질문이 쓰는 칸 id 중 첫 오류. */
-export function questionError(q: ChecklistQuestion, byField: Record<string, string>): string | undefined {
-  if (byField[q.id]) return byField[q.id];
-  if (q.type === "rows") return q.list ? byField[q.list] : undefined;
-  for (const cid of q.cells) {
-    if (byField[cid]) return byField[cid];
-  }
-  return undefined;
 }
 
 /** 질문 문장에서 bold 낱말 구간을 나눠 준다(React 없는 순수 조각). */

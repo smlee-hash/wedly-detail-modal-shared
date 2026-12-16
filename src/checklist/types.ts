@@ -12,6 +12,9 @@ export type ChecklistOptionValue = string | number;
 
 export type ChecklistRange = { min: number; max: number; unit: string };
 
+/** 앞 질문의 답 칸(cell)이 그 값(value)일 때만 펼쳐지는 이어지는 질문의 조건. */
+export type ChecklistWhen = { cell: string; value: string };
+
 export type ChecklistOption = {
   label: string;
   set: Record<string, ChecklistOptionValue>;
@@ -22,14 +25,11 @@ export type ChecklistOption = {
 export type ChecklistRowField = {
   id: string;
   say: string;
-  type: "one" | "text" | "month" | "int";
+  type: "one" | "month" | "int";
   options?: { label: string; value: string }[];
-  hint?: string;
   after?: string;
   min?: number;
   max?: number;
-  /** 숫자 칸 옆 「모름」 선택지 글자 — 켜면 값은 "unknown". */
-  unknown?: string;
 };
 
 export type ChecklistQuestion = {
@@ -46,8 +46,15 @@ export type ChecklistQuestion = {
   max?: number;
   years?: ChecklistRange;
   months?: ChecklistRange;
-  /** int 질문의 「모름」 선택지 글자 — 켜면 값은 "unknown". */
-  unknown?: string;
+  /**
+   * 정책자금만 — 앞 질문의 답이 이 값일 때만 펼쳐진다(여러 줄 질문 또는 여러 개 고르기).
+   * 번호(no)는 앞 질문과 같고, 화면은 앞 질문의 답 칸 아래에 이어 그린다.
+   */
+  when?: ChecklistWhen;
+  /** 정책자금 many 질문만 — 한 칸을 켤 때 다른 칸에 적힌 답을 지우지 않는다(다른 체크리스트와 함께 쓰는 칸이라서). */
+  keepOthers?: boolean;
+  /** 정책자금 many 질문만 — 선택지 없이도 받는 값(예: 다른 체크리스트에서 온 「모름」). 이 질문의 칸에 이 값이 있어도 지우지 않고, 켜진 단추도 없다. */
+  alsoAccept?: string[];
   /** 아래 다섯은 rows 질문에만 있다. list = 답의 rows 열쇠. */
   list?: string;
   rowLabel?: string;
@@ -58,6 +65,7 @@ export type ChecklistQuestion = {
 
 export type ChecklistGroup = {
   id: string;
+  /** 정책자금은 빈 글일 수 있다 — 그러면 묶음 제목 줄을 그리지 않는다. */
   title: string;
   /** 기업인증만 있다(누가 답하는 묶음인지 배지). */
   target?: string;

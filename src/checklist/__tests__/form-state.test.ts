@@ -13,16 +13,17 @@ import {
   sanitizeFormForSpec,
   setIntText,
   summaryLine,
-  toggleIntUnknown,
   toggleMany,
   type ChecklistForm,
 } from "../form-state";
-import { addRow, setRowText } from "../rows";
+import { addRow, pickRowOption, setRowText } from "../rows";
 import type { ChecklistAnswers } from "../types";
 import { CERT, LOAN, NOW, POLICY, certSaved, policyAnswers, policySaved, questionOf } from "./specs";
 
 const LOANS = questionOf(POLICY, "loans");
 const formOf = (over: Partial<ChecklistAnswers> = {}) => formFromAnswers(POLICY, policyAnswers(over), NOW);
+/** 「지금 갚고 있는 대출이 있나요?」에 「있음」이라고 답한 폼 — 줄이 화면에 보이고 저장에 실린다. */
+const withLoans = (over: Partial<ChecklistAnswers> = {}) => formOf({ ...over, values: { "loan.has": "yes", ...(over.values ?? {}) } });
 
 function okAnswers(f: ChecklistForm): ChecklistAnswers {
   const r = answersFromForm(POLICY, f, NOW);
@@ -41,19 +42,18 @@ describe("정책자금 답 ↔ 폼", () => {
     const answers = policyAnswers({
       values: {
         "loan.has": "yes",
-        "loan.cars": 1,
-        "credit.overdue": "past",
-        "credit.score": "unknown",
-        "arrears.nationalTax": "no",
-        "arrears.localTax": "yes",
-        "arrears.socialIns": null,
-        "credit.guaranteeTrouble": "unknown",
+        "credit.overdue": "no",
+        "credit.score": 750,
+        "arrears.has": "yes",
+        "arrears.nationalTax": "yes",
+        "arrears.localTax": null,
+        "arrears.socialIns": "yes",
       },
       rows: {
         loans: [
           LOAN,
-          { who: "ceo", lender: "예시캐피탈", borrowedAt: "2024", left: "unknown", source: "capital", agency: null },
-          { who: null, lender: null, borrowedAt: null, left: 0, source: null, agency: null },
+          { place: "policy", borrowed: 100, left: 0, borrowedAt: "2024" },
+          { place: null, borrowed: 0, left: 0, borrowedAt: null },
         ],
       },
     });
@@ -68,35 +68,41 @@ describe("정책자금 답 ↔ 폼", () => {
   it("정본에 없는 옛 칸·줄 칸·모르는 선택 값은 버린다", () => {
     const f = formFromAnswers(
       POLICY,
-      { version: "policy-fund-v1", values: { old: "yes", "loan.has": "yes" }, rows: { loans: [{ who: "boss", lender: "가", gone: 1 }], old: [{ a: 1 }] } },
+      {
+        version: "policy-fund-v1",
+        values: { old: "yes", "loan.has": "yes", "credit.overdue": "unknown", "credit.score": "unknown" },
+        rows: { loans: [{ who: "boss", place: "bank", gone: 1 }], old: [{ a: 1 }] },
+      },
       NOW,
     );
     expect(okAnswers(f)).toEqual(
       policyAnswers({
         values: { "loan.has": "yes" },
-        rows: { loans: [{ who: null, lender: "가", borrowedAt: null, left: null, source: null, agency: null }] },
+        rows: { loans: [{ place: "bank", borrowed: null, left: null, borrowedAt: null }] },
       }),
     );
   });
 
   it("빈 줄은 저장할 때 버린다", () => {
-    const f = addRow(setRowText(addRow(addRow(formOf(), LOANS), LOANS), LOANS, 1, "lender", "예시은행"), LOANS);
-    expect(okAnswers(f).rows?.loans.map((r) => r.lender)).toEqual(["예시은행"]);
+    const f = addRow(pickRowOption(addRow(addRow(withLoans(), LOANS), LOANS), LOANS, 1, "place", "bank"), LOANS);
+    expect(okAnswers(f).rows?.loans.map((r) => r.place)).toEqual(["bank"]);
   });
 });
 
-describe("숫자 칸의 「모름」", () => {
-  it("켜면 값은 unknown·숫자는 지움, 끄면 빈칸, 숫자를 적으면 모름이 풀린다", () => {
-    let f = setIntText(formOf(), "credit.score", "750");
-    f = toggleIntUnknown(f, "credit.score");
-    expect(f.intText["credit.score"]).toBe("");
-    expect(okAnswers(f).values["credit.score"]).toBe("unknown");
-    expect(okAnswers(toggleIntUnknown(f, "credit.score")).values["credit.score"]).toBeNull();
-    expect(okAnswers(setIntText(f, "credit.score", "620")).values["credit.score"]).toBe(620);
+describe("숫자 칸", () => {
+  it("숫자를 적으면 값이 되고 지우면 빈칸이다 — 「모름」 단추는 없다", () => {
+    const f = setIntText(formOf(), "credit.score", "750");
+    expect(okAnswers(f).values["credit.score"]).toBe(750);
+    expect(okAnswers(setIntText(f, "credit.score", "")).values["credit.score"]).toBeNull();
   });
 
-  it("「모름」이 없는 숫자 칸에 온 unknown 은 빈칸으로 본다", () => {
-    expect(okAnswers(formOf({ values: { "loan.cars": "unknown" } })).values["loan.cars"]).toBeNull();
+  it("예전에 저장된 unknown 은 숫자 칸에서도 줄 안 숫자 칸에서도 빈칸으로 본다", () => {
+    const f = formOf({ values: { "credit.score": "unknown", "loan.has": "yes" }, rows: { loans: [{ place: "bank", borrowed: "unknown", left: 10, borrowedAt: null }] } });
+    expect(f.intText["credit.score"]).toBe("");
+    expect(f.rows?.loans[0].borrowed).toBe("");
+    const out = okAnswers(f);
+    expect(out.values["credit.score"]).toBeNull();
+    expect(out.rows?.loans).toEqual([{ place: "bank", borrowed: null, left: 10, borrowedAt: null }]);
   });
 });
 
@@ -120,14 +126,14 @@ describe("정책자금 검사 글", () => {
     ["1950-1", "1950-01"],
     ["2024", "2024"],
   ])("빌린 때 %s", (text, expected) => {
-    const f = setRowText(addRow(formOf(), LOANS), LOANS, 0, "borrowedAt", text);
+    const f = setRowText(addRow(withLoans(), LOANS), LOANS, 0, "borrowedAt", text);
     if (expected === false) expect(errorsOf(f)).toEqual([{ field: "loans.0.borrowedAt", message: "년은 네 자리, 월은 1~12로 적어 주세요." }]);
     else expect(okAnswers(f).rows?.loans[0].borrowedAt).toBe(expected);
   });
 
   it("아직 오지 않은 달은 따로 알린다", () => {
     const early = new Date("2026-11-30T01:00:00.000Z");
-    const f = setRowText(addRow(formOf(), LOANS), LOANS, 0, "borrowedAt", "2026-12");
+    const f = setRowText(addRow(withLoans(), LOANS), LOANS, 0, "borrowedAt", "2026-12");
     expect(answersFromForm(POLICY, f, early)).toEqual({
       ok: false,
       fieldErrors: [{ field: "loans.0.borrowedAt", message: "이번 달까지만 적을 수 있습니다." }],
@@ -136,18 +142,25 @@ describe("정책자금 검사 글", () => {
 
   it("한국 시간으로 달이 바뀌면 그 달을 받는다", () => {
     const newYear = new Date("2026-12-31T15:30:00.000Z");
-    const f = setRowText(addRow(formOf(), LOANS), LOANS, 0, "borrowedAt", "2027-1");
+    const f = setRowText(addRow(withLoans(), LOANS), LOANS, 0, "borrowedAt", "2027-1");
     const r = answersFromForm(POLICY, f, newYear);
     expect(r.ok && r.answers.rows?.loans[0].borrowedAt).toBe("2027-01");
   });
 
   it("줄 번호는 빈 줄을 버리기 전 화면의 줄과 같다", () => {
-    let f = addRow(addRow(formOf(), LOANS), LOANS);
+    let f = addRow(addRow(withLoans(), LOANS), LOANS);
     f = setRowText(f, LOANS, 1, "left", "12a");
     expect(errorsOf(f)).toEqual([{ field: "loans.1.left", message: "0에서 99999999 사이 숫자로 적어 주세요." }]);
     f = setRowText(f, LOANS, 1, "left", "");
-    f = setRowText(f, LOANS, 1, "lender", "가".repeat(41));
-    expect(errorsOf(f)).toEqual([{ field: "loans.1.lender", message: "40자 안으로 줄여 주세요." }]);
+    f = setRowText(f, LOANS, 1, "borrowed", "100000000");
+    expect(errorsOf(f)).toEqual([{ field: "loans.1.borrowed", message: "0에서 99999999 사이 숫자로 적어 주세요." }]);
+  });
+
+  it("대출이 없다고 답하면 숨은 줄의 틀린 칸은 오류가 아니고 줄도 저장되지 않는다", () => {
+    const f = setRowText(addRow(formOf({ values: { "loan.has": "no" } }), LOANS), LOANS, 0, "left", "12a");
+    expect(f.rows?.loans).toHaveLength(1);
+    const out = okAnswers(f);
+    expect(out.rows).toEqual({ loans: [] });
   });
 
   it("기업인증 숫자 칸의 글은 전과 같다", () => {
@@ -178,27 +191,28 @@ describe("오류를 칸에 붙이기", () => {
 describe("빈 답", () => {
   it("칸과 줄이 모두 비어야 빈 답이다", () => {
     expect(isBlankAnswers(policyAnswers())).toBe(true);
-    expect(isBlankAnswers(policyAnswers({ values: { "loan.cars": 0 } }))).toBe(false);
+    expect(isBlankAnswers(policyAnswers({ values: { "credit.score": 0 } }))).toBe(false);
     expect(isBlankAnswers(policyAnswers({ rows: { loans: [LOAN] } }))).toBe(false);
   });
 });
 
 describe("사진·파일로 채우기(정책자금은 합치기)", () => {
   it("파일에서 읽은 질문만 바꾸고 나머지 답은 남긴다", () => {
-    const before = formOf({ values: { "loan.has": "yes", "credit.score": 700, "arrears.localTax": "yes" }, rows: { loans: [LOAN] } });
-    const after = mergeAnswersIntoForm(POLICY, before, policyAnswers({ values: { "credit.score": "unknown", "arrears.socialIns": "yes" } }), NOW);
+    const before = withLoans({ values: { "credit.score": 700, "arrears.has": "yes", "arrears.localTax": "yes" }, rows: { loans: [LOAN] } });
+    const after = mergeAnswersIntoForm(POLICY, before, policyAnswers({ values: { "credit.score": 520, "arrears.socialIns": "yes" } }), NOW);
     const out = okAnswers(after);
     expect(out.values["loan.has"]).toBe("yes");
-    expect(out.values["credit.score"]).toBe("unknown");
-    // 한 질문 안의 칸은 함께 바뀐다 — 파일에서 4대보험만 골랐으면 지방세는 빈칸
+    expect(out.values["credit.score"]).toBe(520);
+    // 한 질문 안의 칸은 함께 바뀐다 — 파일에서 4대보험만 골랐으면 지방세는 빈칸. 파일이 안 준 앞 질문 답(예)은 남는다.
+    expect(out.values["arrears.has"]).toBe("yes");
     expect(out.values["arrears.localTax"]).toBeNull();
     expect(out.values["arrears.socialIns"]).toBe("yes");
     expect(out.rows?.loans).toEqual([LOAN]);
   });
 
   it("파일에 줄이 있으면 줄을 통째로 바꾼다", () => {
-    const next = { ...LOAN, lender: "다른은행" };
-    const after = mergeAnswersIntoForm(POLICY, formOf({ rows: { loans: [LOAN, LOAN] } }), policyAnswers({ rows: { loans: [next] } }), NOW);
+    const next = { ...LOAN, place: "policy" };
+    const after = mergeAnswersIntoForm(POLICY, withLoans({ rows: { loans: [LOAN, LOAN] } }), policyAnswers({ values: { "loan.has": "yes" }, rows: { loans: [next] } }), NOW);
     expect(okAnswers(after).rows?.loans).toEqual([next]);
   });
 });
@@ -212,7 +226,9 @@ describe("함께 쓰는 칸", () => {
     expect(out["arrears.socialIns"]).toBe("yes");
     expect(out["loan.has"]).toBe("no");
     expect("other" in out).toBe(false);
-    expect(isOptionSelected(questionOf(POLICY, "tax").options![1], f)).toBe(true);
+    // 4대보험료가 「예」로 오면 앞 질문(밀린 세금이 있나요?)도 「예」로 맞춘다
+    expect(out["arrears.has"]).toBe("yes");
+    expect(isOptionSelected(questionOf(POLICY, "arrearsKind").options![2], f)).toBe(true);
   });
 
   it("함께 쓰는 칸이 없으면 같은 폼이다", () => {
@@ -222,8 +238,8 @@ describe("함께 쓰는 칸", () => {
 });
 
 describe("임시 저장 되살리기", () => {
-  it("줄·모름을 되살리고 정본에 없는 줄 칸은 버린다", () => {
-    const f = toggleIntUnknown(setRowText(addRow(formOf(), LOANS), LOANS, 0, "borrowedAt", "2023-"), "credit.score");
+  it("줄·숫자를 되살리고 정본에 없는 줄 칸은 버린다", () => {
+    const f = setIntText(setRowText(addRow(withLoans(), LOANS), LOANS, 0, "borrowedAt", "2023-"), "credit.score", "700");
     const raw = JSON.parse(JSON.stringify(f)) as ChecklistForm;
     raw.rows!.loans[0].gone = "x";
     raw.rows!.old = [{ a: "b" }];
@@ -241,20 +257,23 @@ describe("임시 저장 되살리기", () => {
   });
 });
 
-describe("선택지 — 정책자금 글자 값", () => {
-  it("한 개 고르기는 다시 누르면 풀리고, 여러 개 고르기의 「없음」은 다른 답을 지운다", () => {
-    const overdue = questionOf(POLICY, "overdue");
-    let f = pickOne(formOf(), overdue, overdue.options![1]);
-    expect(f.values["credit.overdue"]).toBe("past");
-    f = pickOne(f, overdue, overdue.options![1]);
-    expect(f.values["credit.overdue"]).toBeNull();
-    const tax = questionOf(POLICY, "tax");
-    f = toggleMany(toggleMany(f, tax, tax.options![0]), tax, tax.options![1]);
-    expect([f.values["arrears.localTax"], f.values["arrears.socialIns"]]).toEqual(["yes", "yes"]);
-    f = toggleMany(f, tax, tax.options![2]);
+describe("선택지 — 예·아니오", () => {
+  it("한 개 고르기는 다른 걸 누르면 바뀌고, 같은 걸 다시 누르면 풀린다", () => {
+    const hasLoan = questionOf(POLICY, "hasLoan");
+    let f = pickOne(formOf(), hasLoan, hasLoan.options![0]);
+    expect(f.values["loan.has"]).toBe("yes");
+    f = pickOne(f, hasLoan, hasLoan.options![1]);
+    expect(f.values["loan.has"]).toBe("no");
+    f = pickOne(f, hasLoan, hasLoan.options![1]);
+    expect(f.values["loan.has"]).toBeNull();
+  });
+
+  it("기업인증의 「없음」(단독 선택지)은 켜면 칸 전부를 그 값으로 하고, 다시 누르면 그 칸만 비운다", () => {
+    const tax = questionOf(CERT, "tax");
+    let f = toggleMany(formFromAnswers(CERT, null, NOW), tax, tax.options![2]);
     expect([f.values["arrears.localTax"], f.values["arrears.socialIns"]]).toEqual(["no", "no"]);
-    f = toggleMany(f, tax, tax.options![0]);
-    expect([f.values["arrears.localTax"], f.values["arrears.socialIns"]]).toEqual(["yes", null]);
+    f = toggleMany(f, tax, tax.options![2]);
+    expect([f.values["arrears.localTax"], f.values["arrears.socialIns"]]).toEqual([null, null]);
   });
 });
 

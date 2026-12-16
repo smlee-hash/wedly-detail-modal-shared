@@ -1,5 +1,5 @@
 // 여러 줄 질문(rows, 정책자금)의 폼 조작과 줄 ↔ 저장 값 변환(순수 모듈, React 없음).
-// 폼의 줄은 모든 칸을 글자로 둔다 — 빈칸 "", 숫자 칸의 모름 "unknown", 월은 화면에 적은 그대로("2023-5").
+// 폼의 줄은 모든 칸을 글자로 둔다 — 빈칸 "", 월은 화면에 적은 그대로("2023-5").
 // form-state 가 이 파일의 함수를 값으로 가져오므로, 이 파일은 form-state 를 타입으로만 가져온다(순환 방지).
 import { isRecord } from "./guards";
 import type { ChecklistForm } from "./form-state";
@@ -20,10 +20,7 @@ export type RowsQuestion = ChecklistQuestion & { list: string; fields: Checklist
 /** 글자 하나를 저장 값으로 바꾼 결과 — 틀렸으면 error 에 쉬운 글이 있다. */
 export type ParsedText = { value: ChecklistValue; error?: string };
 
-const UNKNOWN = "unknown";
-const TEXT_MAX = 40;
 const MIN_YEAR = 1950;
-const MSG_TEXT = "40자 안으로 줄여 주세요.";
 const MSG_MONTH = "년은 네 자리, 월은 1~12로 적어 주세요.";
 const MSG_MONTH_FUTURE = "이번 달까지만 적을 수 있습니다.";
 const MSG_NUMBER = "숫자로 적어 주세요.";
@@ -83,6 +80,11 @@ function editRow(
   return withRows(form, q.list, lines.map((line, k) => (k === i ? { ...line, [fieldId]: text } : line)));
 }
 
+/** 앞 질문의 답이 조건(when)과 맞아 보이는 질문인가 — 조건이 없으면 늘 보인다. 숨은 질문의 줄은 폼에는 남기되 화면·저장에서 뺀다. */
+export function isQuestionShown(q: ChecklistQuestion, form: ChecklistForm): boolean {
+  return !q.when || form.values[q.when.cell] === q.when.value;
+}
+
 /** 빈 줄을 하나 더한다(maxRows 까지). */
 export function addRow(form: ChecklistForm, q: ChecklistQuestion): ChecklistForm {
   if (!isRowsQuestion(q)) return form;
@@ -90,6 +92,17 @@ export function addRow(form: ChecklistForm, q: ChecklistQuestion): ChecklistForm
   if (lines.length >= (q.maxRows ?? Infinity)) return form;
   const blank: FormRow = Object.fromEntries(q.fields.map((f) => [f.id, ""]));
   return withRows(form, q.list, [...lines, blank]);
+}
+
+/**
+ * 이 질문(answered)에서 답을 고른 뒤 — 그 답으로 펼쳐진 이어지는 여러 줄 질문에 줄이 하나도 없으면 빈 줄 하나를 더한다(「예」를 누르는 순간).
+ * 숨어 있던 줄이 남아 있으면 그대로 되살리므로 더하지 않는다.
+ */
+export function openWhenRows(spec: ChecklistSpec, form: ChecklistForm, answered: ChecklistQuestion): ChecklistForm {
+  return rowsQuestions(spec).reduce(
+    (f, w) => (w.when && answered.cells.includes(w.when.cell) && isQuestionShown(w, f) && (f.rows?.[w.list] ?? []).length === 0 ? addRow(f, w) : f),
+    form,
+  );
 }
 
 export function removeRow(form: ChecklistForm, q: ChecklistQuestion, i: number): ChecklistForm {
@@ -106,11 +119,6 @@ export function setRowText(form: ChecklistForm, q: ChecklistQuestion, i: number,
 /** 선택지 고르기 — 같은 값을 다시 누르면 비운다. */
 export function pickRowOption(form: ChecklistForm, q: ChecklistQuestion, i: number, fieldId: string, value: string): ChecklistForm {
   return editRow(form, q, i, fieldId, (cur, field) => (field.type !== "one" ? cur : cur === value ? "" : value));
-}
-
-/** 숫자 칸의 「모름」 — 켜면 숫자를 지우고 "unknown", 끄면 빈칸. 「모름」이 없는 칸은 그대로. */
-export function toggleRowUnknown(form: ChecklistForm, q: ChecklistQuestion, i: number, fieldId: string): ChecklistForm {
-  return editRow(form, q, i, fieldId, (cur, field) => (field.unknown === undefined ? cur : cur === UNKNOWN ? "" : UNKNOWN));
 }
 
 /** "2023-05" → 년 "2023"·월 "05". 적다 만 글자도 그대로 나눈다. */
@@ -145,10 +153,7 @@ export function dropBlankRows(spec: ChecklistSpec, form: ChecklistForm): Checkli
 
 function textOfStored(f: ChecklistRowField, v: unknown): string {
   if (f.type === "one") return typeof v === "string" && (f.options ?? []).some((o) => o.value === v) ? v : "";
-  if (f.type === "int") {
-    if (typeof v === "number" && Number.isInteger(v)) return String(v);
-    return v === UNKNOWN && f.unknown !== undefined ? UNKNOWN : "";
-  }
+  if (f.type === "int") return typeof v === "number" && Number.isInteger(v) ? String(v) : "";
   return typeof v === "string" ? v : "";
 }
 
@@ -184,12 +189,8 @@ export function cleanFormRows(q: RowsQuestion, raw: unknown): FormRow[] {
   return Array.isArray(raw) ? raw.map((line) => cleanFormRow(q, line)) : [];
 }
 
-/**
- * 숫자 칸 글자 → 정수. 「모름」이 있는 칸의 "unknown" 은 그대로 둔다.
- * 범위 오류 글은 종류마다 다르다(기업인증 "0~999 사이", 정책자금 "0에서 999 사이").
- */
-export function parseCountText(text: string, spec: { min?: number; max?: number; unknown?: string }, kind: ChecklistKind): ParsedText {
-  if (spec.unknown !== undefined && text === UNKNOWN) return { value: UNKNOWN };
+/** 숫자 칸 글자 → 정수. 범위 오류 글은 종류마다 다르다(기업인증 "0~999 사이", 정책자금 "0에서 999 사이"). */
+export function parseCountText(text: string, spec: { min?: number; max?: number }, kind: ChecklistKind): ParsedText {
   const n = /^\d+$/.test(text) ? Number(text) : NaN;
   if (Number.isInteger(n) && (spec.min === undefined || n >= spec.min) && (spec.max === undefined || n <= spec.max)) {
     return { value: n };
@@ -217,8 +218,7 @@ function parseField(f: ChecklistRowField, raw: string, today: string): ParsedTex
   if (text === "") return { value: null };
   if (f.type === "one") return { value: (f.options ?? []).some((o) => o.value === text) ? text : null };
   if (f.type === "int") return parseCountText(text, f, "policy-fund");
-  if (f.type === "month") return parseMonth(text, today);
-  return text.length > TEXT_MAX ? { value: null, error: MSG_TEXT } : { value: text };
+  return parseMonth(text, today);
 }
 
 /**

@@ -90,10 +90,9 @@ function isCell(v: unknown, rules: KindRules): v is ChecklistCell {
 
 function isRowField(v: unknown): v is ChecklistRowField {
   if (!isRecord(v) || !isText(v.id) || !isText(v.say)) return false;
-  if (v.hint !== undefined && typeof v.hint !== "string") return false;
   if (v.after !== undefined && typeof v.after !== "string") return false;
-  if (v.type === "text" || v.type === "month") return true;
-  if (v.type === "int") return isOptionalInt(v.min) && isOptionalInt(v.max) && (v.unknown === undefined || isText(v.unknown));
+  if (v.type === "month") return true;
+  if (v.type === "int") return isOptionalInt(v.min) && isOptionalInt(v.max) && v.unknown === undefined;
   if (v.type !== "one") return false;
   return Array.isArray(v.options) && v.options.length > 0 && v.options.every((o) => isRecord(o) && isText(o.label) && isShortText(o.value));
 }
@@ -106,21 +105,32 @@ function hasValidRowsParts(v: Record<string, unknown>): boolean {
   return new Set(v.fields.map((f) => f.id)).size === v.fields.length;
 }
 
+/** 이어지는 질문의 조건 — 정책자금만, 칸 사전에 있는 칸과 짧은 글자 값. */
+function isWhen(v: unknown, cellIds: ReadonlySet<string>, rules: KindRules): boolean {
+  return rules.policy && isRecord(v) && isText(v.cell) && cellIds.has(v.cell) && isShortText(v.value);
+}
+
 function isQuestion(v: unknown, cellIds: ReadonlySet<string>, rules: KindRules): v is ChecklistQuestion {
   if (!isRecord(v)) return false;
   if (!isText(v.id)) return false;
   if (typeof v.no !== "number" || !Number.isInteger(v.no) || v.no < 1) return false;
   if (!isText(v.say)) return false;
   if (!Array.isArray(v.bold) || !v.bold.every((b) => typeof b === "string")) return false;
+  if (v.when !== undefined && !isWhen(v.when, cellIds, rules)) return false;
+  // 다른 답을 지우지 않는 켜기는 정책자금의 여러 개 고르기에만 있다.
+  if (v.keepOthers !== undefined && !(rules.policy && v.type === "many" && typeof v.keepOthers === "boolean")) return false;
+  // 선택지 없이도 받는 값도 정책자금의 여러 개 고르기에만 있다 — 짧은 글자 목록.
+  if (v.alsoAccept !== undefined && !(rules.policy && v.type === "many" && Array.isArray(v.alsoAccept) && v.alsoAccept.every(isShortText))) return false;
   if (typeof v.type !== "string" || !rules.questionTypes.includes(v.type)) return false;
   if (!Array.isArray(v.cells) || !v.cells.every((id) => typeof id === "string" && cellIds.has(id))) return false;
   // rows 질문은 칸 사전을 안 쓰므로 cells 가 비어도 된다.
   if (v.type !== "rows" && v.cells.length === 0) return false;
   if (v.type === "one" || v.type === "many") {
     if (!Array.isArray(v.options) || v.options.length === 0 || !v.options.every((o) => isOption(o, cellIds, rules))) return false;
+    // 한 선택지가 여러 칸을 적는 한 개 고르기(「아니오」가 세 칸을 함께 적는 경우)는 정책자금만 쓴다.
+    if (v.type === "one" && !rules.policy && v.options.some((o: ChecklistOption) => Object.keys(o.set).length > 1)) return false;
   } else if (v.type === "int") {
-    if (!isOptionalInt(v.min) || !isOptionalInt(v.max)) return false;
-    if (rules.policy && v.unknown !== undefined && !isText(v.unknown)) return false;
+    if (!isOptionalInt(v.min) || !isOptionalInt(v.max) || v.unknown !== undefined) return false;
   } else if (v.type === "months") {
     if (!isRange(v.years) || !isRange(v.months)) return false;
     if (v.options !== undefined && (!Array.isArray(v.options) || !v.options.every((o) => isOption(o, cellIds, rules)))) return false;
@@ -130,17 +140,32 @@ function isQuestion(v: unknown, cellIds: ReadonlySet<string>, rules: KindRules):
   return true;
 }
 
+/** 이어지는 질문(when)은 같은 묶음 앞쪽의 이어지는 질문이 아닌 질문이 쓰는 칸을 가리켜야 한다 — 화면이 그 질문 아래에 그리기 때문이다. */
+function hasParentForEachWhen(questions: readonly ChecklistQuestion[]): boolean {
+  const parentCells = new Set<string>();
+  for (const q of questions) {
+    if (q.when) {
+      if (!parentCells.has(q.when.cell)) return false;
+    } else {
+      q.cells.forEach((id) => parentCells.add(id));
+    }
+  }
+  return true;
+}
+
 function isGroup(v: unknown, cellIds: ReadonlySet<string>, rules: KindRules): v is ChecklistGroup {
   return (
     isRecord(v) &&
     isText(v.id) &&
+    // 묶음 제목은 빈 글이어도 받는다(정책자금은 제목 줄 없이 한 상자로 그린다).
     typeof v.title === "string" &&
     // 배지 글(target)은 기업인증만 꼭 있어야 한다.
     (rules.policy ? v.target === undefined || typeof v.target === "string" : typeof v.target === "string") &&
     (v.everyone === undefined || typeof v.everyone === "boolean") &&
     Array.isArray(v.questions) &&
     v.questions.length > 0 &&
-    v.questions.every((q) => isQuestion(q, cellIds, rules))
+    v.questions.every((q) => isQuestion(q, cellIds, rules)) &&
+    hasParentForEachWhen(v.questions as ChecklistQuestion[])
   );
 }
 

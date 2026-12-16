@@ -9,7 +9,6 @@ import {
   rowErrorKey,
   setRowText,
   splitMonth,
-  toggleRowUnknown,
 } from "../rows";
 import { CERT, LOAN, NOW, POLICY, policyAnswers, questionOf } from "./specs";
 
@@ -23,10 +22,10 @@ describe("줄 더하기·지우기", () => {
     let f = addRow(addRow(start, LOANS), LOANS);
     expect(rowsOf(start)).toEqual([]);
     expect(rowsOf(f)).toHaveLength(2);
-    expect(rowsOf(f)[0]).toEqual({ who: "", lender: "", borrowedAt: "", left: "", source: "", agency: "" });
-    f = setRowText(f, LOANS, 1, "lender", "예시은행");
+    expect(rowsOf(f)[0]).toEqual({ place: "", borrowed: "", left: "", borrowedAt: "" });
+    f = pickRowOption(f, LOANS, 1, "place", "bank");
     f = removeRow(f, LOANS, 0);
-    expect(rowsOf(f).map((r) => r.lender)).toEqual(["예시은행"]);
+    expect(rowsOf(f).map((r) => r.place)).toEqual(["bank"]);
   });
 
   it("정해진 줄 수(20)까지만 더한다", () => {
@@ -37,7 +36,7 @@ describe("줄 더하기·지우기", () => {
 
   it("없는 줄을 고치거나 지우라고 하면 폼이 그대로다", () => {
     const f = addRow(blank(), LOANS);
-    expect(setRowText(f, LOANS, 3, "lender", "가")).toBe(f);
+    expect(setRowText(f, LOANS, 3, "left", "1")).toBe(f);
     expect(removeRow(f, LOANS, 3)).toBe(f);
     expect(removeRow(f, LOANS, -1)).toBe(f);
   });
@@ -46,20 +45,18 @@ describe("줄 더하기·지우기", () => {
 describe("줄 안의 칸", () => {
   it("선택지를 고르고, 같은 것을 다시 누르면 풀린다", () => {
     let f = addRow(blank(), LOANS);
-    f = pickRowOption(f, LOANS, 0, "source", "gov");
-    expect(rowsOf(f)[0].source).toBe("gov");
-    f = pickRowOption(f, LOANS, 0, "source", "bank");
-    expect(rowsOf(f)[0].source).toBe("bank");
-    f = pickRowOption(f, LOANS, 0, "source", "bank");
-    expect(rowsOf(f)[0].source).toBe("");
+    f = pickRowOption(f, LOANS, 0, "place", "policy");
+    expect(rowsOf(f)[0].place).toBe("policy");
+    f = pickRowOption(f, LOANS, 0, "place", "bank");
+    expect(rowsOf(f)[0].place).toBe("bank");
+    f = pickRowOption(f, LOANS, 0, "place", "bank");
+    expect(rowsOf(f)[0].place).toBe("");
   });
 
-  it("「모름」을 켜면 숫자를 지우고, 끄면 빈칸이다", () => {
-    let f = setRowText(addRow(blank(), LOANS), LOANS, 0, "left", "4200");
-    f = toggleRowUnknown(f, LOANS, 0, "left");
-    expect(rowsOf(f)[0].left).toBe("unknown");
-    f = toggleRowUnknown(f, LOANS, 0, "left");
-    expect(rowsOf(f)[0].left).toBe("");
+  it("고르기 칸이 아닌 칸에 고르기를 하면 폼이 그대로다 — 숫자 칸에 「모름」 같은 글자를 넣을 길이 없다", () => {
+    const f = setRowText(addRow(blank(), LOANS), LOANS, 0, "left", "4200");
+    expect(pickRowOption(f, LOANS, 0, "left", "unknown")).toBe(f);
+    expect(rowsOf(f)[0].left).toBe("4200");
   });
 
   it("년과 월을 한 글자로 묶고 다시 나눈다", () => {
@@ -79,7 +76,7 @@ describe("빈 줄 버리기", () => {
     const filled = formFromAnswers(POLICY, policyAnswers({ rows: { loans: [LOAN] } }), NOW);
     expect(dropBlankRows(POLICY, filled)).toBe(filled);
     const f = addRow(filled, LOANS);
-    const spaced = setRowText(f, LOANS, 1, "lender", "   ");
+    const spaced = setRowText(f, LOANS, 1, "left", "   ");
     expect(rowsOf(dropBlankRows(POLICY, spaced))).toEqual(rowsOf(filled));
   });
 
