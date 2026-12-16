@@ -1,0 +1,367 @@
+{
+  "kind": "policy-fund",
+  "version": "policy-fund-v1",
+  "title": "정책자금 체크리스트",
+  "header": [],
+  "groups": [
+    {
+      "id": "loan",
+      "title": "빌린 돈(기대출)",
+      "questions": [
+        {
+          "id": "hasLoan",
+          "no": 1,
+          "say": "지금 갚고 있는 대출(빌린 돈)이 있나요?",
+          "bold": [],
+          "type": "one",
+          "cells": [
+            "loan.has"
+          ],
+          "options": [
+            {
+              "label": "있음",
+              "set": {
+                "loan.has": "yes"
+              }
+            },
+            {
+              "label": "없음",
+              "set": {
+                "loan.has": "no"
+              }
+            },
+            {
+              "label": "모름",
+              "set": {
+                "loan.has": "unknown"
+              }
+            }
+          ]
+        },
+        {
+          "id": "loans",
+          "no": 2,
+          "say": "있으면 빌린 돈마다 한 줄씩 적어요.",
+          "bold": [],
+          "type": "rows",
+          "cells": [],
+          "list": "loans",
+          "rowLabel": "빌린 돈",
+          "addLabel": "줄 추가",
+          "maxRows": 20,
+          "fields": [
+            {
+              "id": "who",
+              "say": "누구 이름으로 빌렸나요?",
+              "type": "one",
+              "options": [
+                {
+                  "label": "대표님",
+                  "value": "ceo"
+                },
+                {
+                  "label": "회사",
+                  "value": "company"
+                }
+              ]
+            },
+            {
+              "id": "lender",
+              "say": "어디서 빌렸나요?",
+              "type": "text",
+              "hint": "은행·카드회사·캐피탈 이름"
+            },
+            {
+              "id": "borrowedAt",
+              "say": "언제 빌렸나요?",
+              "type": "month"
+            },
+            {
+              "id": "left",
+              "say": "아직 갚을 돈이 얼마 남았나요?",
+              "type": "int",
+              "after": "만원",
+              "min": 0,
+              "max": 99999999,
+              "unknown": "모름"
+            },
+            {
+              "id": "source",
+              "say": "나라에서 빌려준 돈(정책자금)인가요, 은행 돈인가요?",
+              "type": "one",
+              "options": [
+                {
+                  "label": "나라 돈 · 정책자금",
+                  "value": "gov"
+                },
+                {
+                  "label": "은행 돈",
+                  "value": "bank"
+                },
+                {
+                  "label": "카드",
+                  "value": "card"
+                },
+                {
+                  "label": "자동차 할부·캐피탈",
+                  "value": "capital"
+                },
+                {
+                  "label": "모름",
+                  "value": "unknown"
+                }
+              ]
+            },
+            {
+              "id": "agency",
+              "say": "나라 돈이면 어느 곳인가요?",
+              "type": "one",
+              "options": [
+                {
+                  "label": "신용보증재단",
+                  "value": "credit-foundation"
+                },
+                {
+                  "label": "신용보증기금",
+                  "value": "kodit"
+                },
+                {
+                  "label": "기술보증기금",
+                  "value": "kibo"
+                },
+                {
+                  "label": "중진공",
+                  "value": "kosme"
+                },
+                {
+                  "label": "소진공",
+                  "value": "semas"
+                },
+                {
+                  "label": "그 밖",
+                  "value": "other"
+                },
+                {
+                  "label": "모름",
+                  "value": "unknown"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "cars",
+          "no": 3,
+          "say": "자동차 할부·캐피탈이 있으면 차가 몇 대인가요?",
+          "bold": [],
+          "type": "int",
+          "cells": [
+            "loan.cars"
+          ],
+          "after": "대",
+          "min": 0,
+          "max": 999
+        }
+      ]
+    },
+    {
+      "id": "credit",
+      "title": "못 갚은 돈 · 신용 · 세금",
+      "questions": [
+        {
+          "id": "overdue",
+          "no": 4,
+          "say": "대출이나 카드값을 정해진 날까지 못 갚은 적(연체)이 있나요?",
+          "bold": [],
+          "type": "one",
+          "cells": [
+            "credit.overdue"
+          ],
+          "options": [
+            {
+              "label": "지금도 못 갚고 있음",
+              "set": {
+                "credit.overdue": "now"
+              }
+            },
+            {
+              "label": "예전에 있었음",
+              "set": {
+                "credit.overdue": "past"
+              }
+            },
+            {
+              "label": "없음",
+              "set": {
+                "credit.overdue": "no"
+              }
+            },
+            {
+              "label": "모름",
+              "set": {
+                "credit.overdue": "unknown"
+              }
+            }
+          ]
+        },
+        {
+          "id": "score",
+          "no": 5,
+          "say": "대표님 신용점수가 몇 점인지 아세요?",
+          "bold": [],
+          "type": "int",
+          "cells": [
+            "credit.score"
+          ],
+          "after": "점",
+          "min": 0,
+          "max": 1000,
+          "unknown": "모름"
+        },
+        {
+          "id": "nationalTax",
+          "no": 6,
+          "say": "나라에 내야 할 세금(부가세·소득세·법인세 같은 국세)을 아직 못 낸 것이 있나요?",
+          "bold": [],
+          "type": "one",
+          "cells": [
+            "arrears.nationalTax"
+          ],
+          "options": [
+            {
+              "label": "예",
+              "set": {
+                "arrears.nationalTax": "yes"
+              }
+            },
+            {
+              "label": "아니오",
+              "set": {
+                "arrears.nationalTax": "no"
+              }
+            },
+            {
+              "label": "모름",
+              "set": {
+                "arrears.nationalTax": "unknown"
+              }
+            }
+          ]
+        },
+        {
+          "id": "tax",
+          "no": 7,
+          "say": "지방세나 4대보험료가 밀린 것이 있나요?",
+          "bold": [],
+          "type": "many",
+          "cells": [
+            "arrears.localTax",
+            "arrears.socialIns"
+          ],
+          "options": [
+            {
+              "label": "지방세 체납",
+              "set": {
+                "arrears.localTax": "yes"
+              }
+            },
+            {
+              "label": "4대보험료 체납",
+              "set": {
+                "arrears.socialIns": "yes"
+              }
+            },
+            {
+              "label": "없음",
+              "set": {
+                "arrears.localTax": "no",
+                "arrears.socialIns": "no"
+              },
+              "alone": true
+            },
+            {
+              "label": "모름",
+              "set": {
+                "arrears.localTax": "unknown",
+                "arrears.socialIns": "unknown"
+              },
+              "alone": true
+            }
+          ]
+        },
+        {
+          "id": "guarantee",
+          "no": 8,
+          "say": "예전에 나라에서 빌린 돈을 늦게 갚거나, 보증해 준 곳이 대신 갚아 준 적이 있나요?",
+          "bold": [],
+          "type": "one",
+          "cells": [
+            "credit.guaranteeTrouble"
+          ],
+          "options": [
+            {
+              "label": "예",
+              "set": {
+                "credit.guaranteeTrouble": "yes"
+              }
+            },
+            {
+              "label": "아니오",
+              "set": {
+                "credit.guaranteeTrouble": "no"
+              }
+            },
+            {
+              "label": "모름",
+              "set": {
+                "credit.guaranteeTrouble": "unknown"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "cells": [
+    {
+      "id": "loan.has",
+      "name": "지금 갚고 있는 대출(빌린 돈)이 있나요?",
+      "kind": "choice"
+    },
+    {
+      "id": "loan.cars",
+      "name": "자동차 할부·캐피탈이 있으면 차가 몇 대인가요?",
+      "kind": "int"
+    },
+    {
+      "id": "credit.overdue",
+      "name": "대출이나 카드값을 정해진 날까지 못 갚은 적(연체)이 있나요?",
+      "kind": "choice"
+    },
+    {
+      "id": "credit.score",
+      "name": "대표님 신용점수가 몇 점인지 아세요?",
+      "kind": "int"
+    },
+    {
+      "id": "arrears.nationalTax",
+      "name": "나라에 내야 할 세금(부가세·소득세·법인세 같은 국세)을 아직 못 낸 것이 있나요?",
+      "kind": "choice"
+    },
+    {
+      "id": "arrears.localTax",
+      "name": "지방세나 4대보험료가 밀린 것이 있나요?",
+      "kind": "choice"
+    },
+    {
+      "id": "arrears.socialIns",
+      "name": "지방세나 4대보험료가 밀린 것이 있나요?",
+      "kind": "choice"
+    },
+    {
+      "id": "credit.guaranteeTrouble",
+      "name": "예전에 나라에서 빌린 돈을 늦게 갚거나, 보증해 준 곳이 대신 갚아 준 적이 있나요?",
+      "kind": "choice"
+    }
+  ]
+}

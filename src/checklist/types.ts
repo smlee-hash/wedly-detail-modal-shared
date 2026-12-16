@@ -1,0 +1,136 @@
+// 업체 상세창 체크리스트(노션 NO.818·NO.1003) — 질문지 정본(리포트 앱 JSON) 기반 공통 타입.
+// 질문·선택지·묶음 글자는 리포트 앱 정본에서 온 spec 으로만 그린다. 종류가 달라도 타입은 이 한 벌을 같이 쓴다.
+
+/** 체크리스트 종류 — cert: 기업인증, policy-fund: 정책자금. */
+export type ChecklistKind = "cert" | "policy-fund";
+
+export type ChecklistChoiceValue = "yes" | "no" | "unknown";
+export type ChecklistCellKind = "tri" | "factory" | "int" | "months" | "check" | "choice";
+export type ChecklistQuestionType = "one" | "many" | "int" | "months" | "rows";
+/** 기업인증은 yes·no·unknown 과 숫자만, 정책자금은 정본에 적힌 글자 값(예: "past")도 온다. */
+export type ChecklistOptionValue = string | number;
+
+export type ChecklistRange = { min: number; max: number; unit: string };
+
+export type ChecklistOption = {
+  label: string;
+  set: Record<string, ChecklistOptionValue>;
+  alone?: boolean;
+};
+
+/** 여러 줄 질문(rows) 한 줄 안의 칸. */
+export type ChecklistRowField = {
+  id: string;
+  say: string;
+  type: "one" | "text" | "month" | "int";
+  options?: { label: string; value: string }[];
+  hint?: string;
+  after?: string;
+  min?: number;
+  max?: number;
+  /** 숫자 칸 옆 「모름」 선택지 글자 — 켜면 값은 "unknown". */
+  unknown?: string;
+};
+
+export type ChecklistQuestion = {
+  id: string;
+  no: number;
+  say: string;
+  bold: string[];
+  type: ChecklistQuestionType;
+  cells: string[];
+  options?: ChecklistOption[];
+  before?: string;
+  after?: string;
+  min?: number;
+  max?: number;
+  years?: ChecklistRange;
+  months?: ChecklistRange;
+  /** int 질문의 「모름」 선택지 글자 — 켜면 값은 "unknown". */
+  unknown?: string;
+  /** 아래 다섯은 rows 질문에만 있다. list = 답의 rows 열쇠. */
+  list?: string;
+  rowLabel?: string;
+  addLabel?: string;
+  maxRows?: number;
+  fields?: ChecklistRowField[];
+};
+
+export type ChecklistGroup = {
+  id: string;
+  title: string;
+  /** 기업인증만 있다(누가 답하는 묶음인지 배지). */
+  target?: string;
+  everyone?: boolean;
+  questions: ChecklistQuestion[];
+};
+
+export type ChecklistCell = {
+  id: string;
+  name: string;
+  kind: ChecklistCellKind;
+};
+
+export type ChecklistHeaderId = "checkedAt" | "staff" | "contactName" | "position" | "phone";
+
+export type ChecklistSpec = {
+  /** 없으면 기업인증. */
+  kind?: ChecklistKind;
+  version: string;
+  title: string;
+  header: { id: ChecklistHeaderId; label: string }[];
+  groups: ChecklistGroup[];
+  cells: ChecklistCell[];
+};
+
+/** tri·factory·choice 는 선택지 값, check 는 "yes" 또는 null, int 는 정수(정책자금은 "unknown" 도), months 는 총 개월 수. */
+export type ChecklistValue = string | number | null;
+
+/** 저장되는 한 줄 — 칸 id → 값. 월은 "YYYY" 또는 "YYYY-MM". */
+export type ChecklistRow = Record<string, string | number | null>;
+
+export type ChecklistAnswers = {
+  version: string;
+  /** 머리 칸 다섯은 기업인증만 쓴다. */
+  checkedAt?: string | null;
+  staff?: string | null;
+  contactName?: string | null;
+  position?: string | null;
+  phone?: string | null;
+  values: Record<string, ChecklistValue>;
+  /** 여러 줄 질문의 답 — 정책자금만. */
+  rows?: Record<string, ChecklistRow[]>;
+};
+
+export type ChecklistReportStatus =
+  | "pending"
+  | "attached"
+  | "no-taxbot"
+  | "busy"
+  | "invalid"
+  | "verify-failed"
+  | "error";
+
+export type ChecklistSaved = {
+  answers: ChecklistAnswers;
+  source?: "form" | "file";
+  fileName: string | null;
+  answeredAt?: string;
+  savedAt: string;
+  savedBy: string | null;
+  savedByApp?: "hive" | "erp" | "auto";
+  /** 기업인증만 — 저장하면 리포트를 다시 만든다. */
+  report?: { status: ChecklistReportStatus; message?: string; at?: string };
+};
+
+/**
+ * 다른 체크리스트에서 더 나중에 답한 「함께 쓰는 칸」(지방세·4대보험 체납). 서버가 saved.answers 에는 이미 덮어서 주므로
+ * 화면은 저장 기록이 없을 때만 values 를 폼에 넣고, 저장할 때 at 을 baseSharedAt 으로 돌려보낸다.
+ */
+export type ChecklistShared = { values: Record<string, ChecklistValue>; at: string };
+
+/**
+ * field: 칸 id, 질문 id, 머리 칸 이름, "values" | "rows" | "version", 여러 줄 질문의 list 이름,
+ * 또는 줄 안의 칸 `<list>.<줄 번호(0부터)>.<칸 id>`.
+ */
+export type ChecklistFieldError = { field: string; message: string };
