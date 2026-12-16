@@ -75,6 +75,7 @@ import {
   afterLastTierRemoved,
   lastTierDeleteWarning,
   isSameTierValue,
+  savedTierCount,
 } from "./settlement-first-tier";
 import {
   createTierFieldEditIntent,
@@ -745,7 +746,6 @@ export default function SettlementInfoTab({
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fieldsApiPath]);
 
   const resetTiersFromSaved = useCallback(() => {
@@ -1690,6 +1690,8 @@ export default function SettlementInfoTab({
   const isUnifiedTab = activeSubSectionId === "__all";
   const activeSubFilter = isUnifiedTab ? undefined : activeSubSectionId;
   const tiersInActive = useMemo(() => tiersInSubSection(activeSubFilter), [tiersInSubSection, activeSubFilter]);
+  // 저장 전 첫 칸 초안의 id — 카드에 「저장 전」을 붙이고 위쪽 「N개 차수」에서 뺀다(NO.842 이아영 2026-12-16).
+  const draftTierId = unsavedFirstTierDraft ? (tiers[0]?.id ?? null) : null;
   const activeSubLabel = isUnifiedTab
     ? "전체 합계"
     : (subSectionsSafe.find((s) => s.id === activeSubSectionId)?.label || "이 세부 섹션");
@@ -1849,15 +1851,18 @@ export default function SettlementInfoTab({
           <div className="flex items-center gap-2">
             <p className="text-[11px] text-wedly-muted">
               {(!configLoaded || fieldsLoading)
-                ? `${tiersInActive.length}개 차수 · 불러오는 중…`
-                : `${tiersInActive.length}개 차수 · ${scoreCards.length}개 카드`}
+                ? `${savedTierCount(tiersInActive, draftTierId)}개 차수 · 불러오는 중…`
+                : `${savedTierCount(tiersInActive, draftTierId)}개 차수 · ${scoreCards.length}개 카드`}
             </p>
             {/* 통합 편집 버튼 (카드 편집 + 컬럼 편집을 한 번에 ON/OFF) — 전체 합계 카드 머리에 배치 */}
             {(canEditCards || canEditColumns) && (
               <button
                 type="button"
+                // 설정·칸 정의를 불러오는 동안은 누르지 못한다 — 빈 카드 목록으로 편집 창이 열리는 것을 막는다.
+                disabled={!configLoaded || fieldsLoading}
+                title={(!configLoaded || fieldsLoading) ? "불러오는 중에는 편집할 수 없습니다" : undefined}
                 onClick={() => { const next = !(editCards || editFields); setEditCards(next && canEditCards); setEditFields(next && canEditColumns); }}
-                className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded-md border transition-colors whitespace-nowrap ${
+                className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded-md border transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
                   (editCards || editFields)
                     ? "border-wedly-accent text-wedly-accent-ink bg-wedly-bg-blue/40"
                     : "border-wedly-bd text-wedly-t2 hover:bg-wedly-bg-gray hover:text-wedly-t1"
@@ -1916,7 +1921,7 @@ export default function SettlementInfoTab({
                 <div key={sub.id} className="rounded-xl border border-wedly-bd/60 bg-wedly-bg-gray/30 px-3 py-2.5">
                   <div className="flex items-center justify-between mb-1.5">
                     <p className="text-[12px] font-bold text-wedly-navy">{sub.label}</p>
-                    <p className="text-[10px] text-wedly-muted">{subTiers.length}개 차수</p>
+                    <p className="text-[10px] text-wedly-muted">{savedTierCount(subTiers, draftTierId)}개 차수</p>
                   </div>
                   <div className={`grid gap-2 ${scoreCards.length <= 2 ? "grid-cols-2" : scoreCards.length === 3 ? "grid-cols-2 md:grid-cols-3" : "grid-cols-2 md:grid-cols-4"}`}>
                     {scoreCards.map((card) => {
@@ -2418,6 +2423,7 @@ export default function SettlementInfoTab({
             onLabelChange={(label) => updateTierLabel(idx, label)}
             onRemove={() => removeTier(idx)}
             renderTierBadge={unsavedFirstTierDraft ? undefined : renderTierBadge}
+            unsavedDraft={tier.id === draftTierId}
             tierIdDuplicated={dupTierIds.has(String(tier?.id ?? ""))}
             tierSuffix={tierSuffix}
             onTierSuffixChange={canEditStructure ? (next) => {
@@ -3235,7 +3241,7 @@ function groupFieldsByRowLayout<T>(items: T[], rowLayout: number[]): { cols: 1 |
 
 function TierCard({
   tier, fields, index, canRemove, readOnly, autoFeeKey, autoRevenueVatKey, autoRevenueNetKey, successKey, onChange, onLabelChange, onRemove,
-  tierSuffix, onTierSuffixChange, rowLayout = [], conditionValues, feeContext = LEGACY_FEE_CONTEXT, allowOverride = false, onOverrideChange, renderTierBadge, tierIdDuplicated, onAddFieldOption, onSetFieldOptionColor, colorFamilies, savedBasisVersion, multiPersonSelectKeys, notice = null, readOnlyFieldKeys, fieldsLoading = false, fieldsLoadFailed = false, showContractVatIncluded = false,
+  tierSuffix, onTierSuffixChange, rowLayout = [], conditionValues, feeContext = LEGACY_FEE_CONTEXT, allowOverride = false, onOverrideChange, renderTierBadge, unsavedDraft = false, tierIdDuplicated, onAddFieldOption, onSetFieldOptionColor, colorFamilies, savedBasisVersion, multiPersonSelectKeys, notice = null, readOnlyFieldKeys, fieldsLoading = false, fieldsLoadFailed = false, showContractVatIncluded = false,
 }: {
   tier: TierData;
   fields: FieldDef[];
@@ -3264,6 +3270,8 @@ function TierCard({
   onOverrideChange?: (fieldKey: string, value: number | null) => void;
   /** 차수 카드 제목 옆에 그릴 것(선택). tierId 는 차수 고유 id — 배열 위치와 달리 삭제·순서변경에 안 흔들린다 */
   renderTierBadge?: (index: number, tierId: string, tierIdDuplicated?: boolean) => ReactNode;
+  /** 아직 저장하지 않은 첫 칸 초안인가 — 제목 옆에 「저장 전」을 붙인다. */
+  unsavedDraft?: boolean;
   /** 이 차수의 고유 id 가 형제 차수와 겹치는가(겹치면 받는 쪽이 표시를 감춰 오표시를 막는다) */
   tierIdDuplicated?: boolean;
   /** 선택 칸에 새 보기를 칸 정의에 영구 저장. 없으면 드롭다운에 추가 단추를 안 그린다. */
@@ -3367,6 +3375,13 @@ function TierCard({
           </h4>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
+          {unsavedDraft && (
+            <span
+              data-unsaved-tier="true"
+              className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-wedly-bg-gray text-wedly-t2 border border-wedly-bd"
+              title="아직 저장하지 않은 빈 입력칸입니다. 값을 넣으면 저장되고 위쪽 차수 수에 들어갑니다."
+            >저장 전</span>
+          )}
           {renderTierBadge?.(index, tier.id, tierIdDuplicated)}
           {success != null && success > 0 && (
             <span className="text-[11px] font-bold text-wedly-accent tabular-nums">성공보수 {fmtCurrency(success)}원</span>

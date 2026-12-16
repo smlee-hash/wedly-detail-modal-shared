@@ -226,6 +226,33 @@ describe("정산정보 탭 — 비어 있는 회사의 첫 입력란", () => {
   });
 });
 
+describe("정산정보 탭 — 저장 전 초안 표시(NO.842 이아영 2026-12-16)", () => {
+  const draftLabel = () => cards()[0].querySelector('[data-unsaved-tier="true"]');
+  const tierCountText = () => Array.from(host.querySelectorAll("p")).map((p) => p.textContent ?? "").find((t) => /개 차수/.test(t)) ?? "";
+
+  it("저장 전 초안 카드에는 「저장 전」 표시가 붙고 위쪽 차수 숫자는 0개다", async () => {
+    await mount(panelFor(newSave(), newCreate()), panelProps([ownerRow("first", { 정산정보: "[]" })]));
+    expect(cards()).toHaveLength(1);
+    expect(draftLabel()?.textContent).toBe("저장 전");
+    expect(tierCountText()).toMatch(/^0개 차수/);
+  });
+
+  it("저장된 차수는 「저장 전」 표시가 없고 숫자에 들어간다", async () => {
+    await mount(panelFor(newSave(), newCreate()), panelProps([ownerRow("first", { 정산정보: JSON.stringify([settlementTier("one", 300)]) })]));
+    expect(cards()).toHaveLength(1);
+    expect(draftLabel()).toBeNull();
+    expect(tierCountText()).toMatch(/^1개 차수/);
+  });
+
+  it("초안에 값을 넣어 저장하면 「저장 전」 표시가 사라지고 숫자가 1개가 된다", async () => {
+    await mount(panelFor(newSave(), newCreate()), panelProps([ownerRow("first", { 정산정보: "[]" })]));
+    await editAmount(0, "300");
+    await settle();
+    expect(draftLabel()).toBeNull();
+    expect(tierCountText()).toMatch(/^1개 차수/);
+  });
+});
+
 describe("정산정보 탭 — 마지막 차수를 지운 뒤", () => {
   it("저장된 차수가 하나뿐일 때 지우면 빈 배열 한 번만 저장하고 안내문에 빈 첫 입력칸이 다시 나타난다고 적고 새 초안을 보여 준다", async () => {
     const save = newSave();

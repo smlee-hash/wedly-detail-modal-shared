@@ -91,3 +91,17 @@ it("retains previously loaded definitions during a failed refresh of the same pa
   await act(async () => window.dispatchEvent(new Event("focus")));
   await clickAdd(); expectKnownValuesSaved(save);
 });
+
+it("합계 「편집」 단추는 설정을 불러오는 동안 눌리지 않고, 다 불러온 뒤에 눌린다", async () => {
+  let resolveConfig!: (value: ReturnType<typeof configResponse>) => void;
+  vi.stubGlobal("fetch", vi.fn((url: string) => String(url).includes("fields")
+    ? Promise.resolve(successFields()) : new Promise(resolve => { resolveConfig = resolve; })));
+  const initial = { ...props(vi.fn()), configApiPath: "/definition-config-edit-button", allowStructureEdit: true };
+  await act(async () => root.render(<SettlementInfoTab {...initial} />));
+  const editButton = () => [...host.querySelectorAll("button")].find(b => b.textContent?.trim() === "편집");
+  expect(editButton()?.disabled).toBe(true);
+  await act(async () => editButton()!.click());
+  expect(host.textContent).not.toContain("편집 종료");
+  await act(async () => resolveConfig(configResponse()));
+  expect(editButton()?.disabled).toBe(false);
+});

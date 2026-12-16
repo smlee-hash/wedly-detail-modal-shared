@@ -9,6 +9,7 @@ import {
   afterLastTierRemoved,
   lastTierDeleteWarning,
   isSameTierValue,
+  savedTierCount,
 } from "./settlement-first-tier";
 
 const fields: FieldDef[] = [
@@ -188,5 +189,19 @@ describe("isSameTierValue — 값이 실제로 바뀌었는지", () => {
     expect(isSameTierValue(0, null)).toBe(false);
     expect(isSameTierValue(null, 0)).toBe(false);
     expect(isSameTierValue("300", "301")).toBe(false);
+  });
+});
+
+describe("savedTierCount — 위쪽 「N개 차수」는 저장된 차수만 센다", () => {
+  const tier = (id: string): TierData => ({ id, label: "" } as TierData);
+  it("저장 전 첫 칸 초안 한 장뿐이면 0개다", () => {
+    expect(savedTierCount([tier("draft")], "draft")).toBe(0);
+  });
+  it("초안이 없으면 보이는 차수를 모두 센다", () => {
+    expect(savedTierCount([tier("a"), tier("b")], null)).toBe(2);
+    expect(savedTierCount([], null)).toBe(0);
+  });
+  it("초안이 들어 있지 않은 묶음(하위 탭)은 그대로 센다", () => {
+    expect(savedTierCount([tier("a")], "draft")).toBe(1);
   });
 });

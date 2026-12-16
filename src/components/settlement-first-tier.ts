@@ -82,6 +82,15 @@ export function isUnsavedFirstTierDraft(raw: unknown, ensureFirstTier = false): 
   return persistedTierCount(raw) === 0;
 }
 
+/**
+ * 위쪽 「N개 차수」에 셀 차수 수 — 저장 전 첫 칸 초안(draftTierId)은 빼고 센다.
+ * 하위 탭 묶음처럼 초안이 들어 있지 않은 목록은 그대로 센다. NO.842 이아영 2026-12-16.
+ */
+export function savedTierCount(tiers: readonly TierData[], draftTierId: string | null): number {
+  if (draftTierId == null) return tiers.length;
+  return tiers.filter((t) => t.id !== draftTierId).length;
+}
+
 /** 열기·불러오기 — 표시만. 저장 값은 만들지 않는다. */
 export function loadSettlementTiers(
   raw: unknown,
