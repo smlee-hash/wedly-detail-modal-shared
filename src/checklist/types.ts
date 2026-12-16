@@ -134,6 +134,7 @@ export type ChecklistSaved = {
 /**
  * 다른 체크리스트에서 더 나중에 답한 「함께 쓰는 칸」(지방세·4대보험 체납). 서버가 saved.answers 에는 이미 덮어서 주므로
  * 화면은 저장 기록이 없을 때만 values 를 폼에 넣고, 저장할 때 at 을 baseSharedAt 으로 돌려보낸다.
+ * 저장 기록이 있으면 그 기록과 답이 다른 칸만 온다(없으면 답이 있는 칸 모두).
  */
 export type ChecklistShared = { values: Record<string, ChecklistValue>; at: string };
 

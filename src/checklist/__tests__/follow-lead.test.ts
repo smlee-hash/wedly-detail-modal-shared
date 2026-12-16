@@ -306,6 +306,17 @@ describe("사진·파일로 채우기는 서버가 준 앞 질문 답을 그대�
     expect(CELLS.map((id) => saved(after).values[id])).toEqual(["yes", "no", null, "yes"]);
   });
 
+  it("「아니오」를 고른 폼에 파일이 「예」만 주면 「아니오」가 함께 적은 세 칸은 비운다", () => {
+    const after = mergeAnswersIntoForm(POLICY, pickOne(blank(), ARREARS, A_NO), policyAnswers({ values: { "arrears.has": "yes" } }), NOW);
+    expect(vals(after)).toEqual(["yes", null, null, null]);
+  });
+
+  it("「예」와 고른 칸이 있는 폼에 파일이 같은 「예」만 주면 고른 칸을 지우지 않는다", () => {
+    const before = tick(press(blank()), LOCAL);
+    const after = mergeAnswersIntoForm(POLICY, before, policyAnswers({ values: { "arrears.has": "yes" } }), NOW);
+    expect(vals(after)).toEqual(["yes", null, "yes", null]);
+  });
+
   it("파일이 줄만 주고 앞 질문 답을 안 주면 줄은 숨은 채로 남는다", () => {
     const file = policyAnswers({ rows: { loans: [{ place: "bank", borrowed: 100, left: 50, borrowedAt: "2024" }] } });
     const after = mergeAnswersIntoForm(POLICY, blank(), file, NOW);
