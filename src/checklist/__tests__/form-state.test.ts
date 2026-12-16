@@ -210,6 +210,22 @@ describe("사진·파일로 채우기(정책자금은 합치기)", () => {
     expect(out.rows?.loans).toEqual([LOAN]);
   });
 
+  it.each(["no", "unknown"])("기업인증에 적어 둔 답(%s)은 파일에서 국세만 읽었을 때 지우지 않는다", (kept) => {
+    const before = formOf({ values: { "arrears.localTax": kept, "arrears.socialIns": kept } });
+    const out = okAnswers(mergeAnswersIntoForm(POLICY, before, policyAnswers({ values: { "arrears.has": "yes", "arrears.nationalTax": "yes" } }), NOW)).values;
+    expect([out["arrears.has"], out["arrears.nationalTax"], out["arrears.localTax"], out["arrears.socialIns"]]).toEqual(["yes", "yes", kept, kept]);
+  });
+
+  it("한 칸은 「예」·한 칸은 「없음」이면 파일에 없는 「예」만 비우고, 파일에서 고른 칸은 「없음」 위에도 적는다", () => {
+    const before = formOf({ values: { "arrears.has": "yes", "arrears.localTax": "yes", "arrears.socialIns": "no" } });
+    const kinds = (values: Record<string, string>) => {
+      const out = okAnswers(mergeAnswersIntoForm(POLICY, before, policyAnswers({ values }), NOW)).values;
+      return [out["arrears.nationalTax"], out["arrears.localTax"], out["arrears.socialIns"]];
+    };
+    expect(kinds({ "arrears.has": "yes", "arrears.nationalTax": "yes" })).toEqual(["yes", null, "no"]);
+    expect(kinds({ "arrears.has": "yes", "arrears.socialIns": "yes" })).toEqual([null, null, "yes"]);
+  });
+
   it("파일에 줄이 있으면 줄을 통째로 바꾼다", () => {
     const next = { ...LOAN, place: "policy" };
     const after = mergeAnswersIntoForm(POLICY, withLoans({ rows: { loans: [LOAN, LOAN] } }), policyAnswers({ values: { "loan.has": "yes" }, rows: { loans: [next] } }), NOW);
