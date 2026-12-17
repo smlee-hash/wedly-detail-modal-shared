@@ -48,7 +48,7 @@ function OptionChips({ q, ctx, keys }: { q: ChecklistQuestion; ctx: QuestionCtx;
             type="button"
             aria-pressed={on}
             disabled={busy}
-            onClick={() => edit(keys, (f) => afterAnswer(ctx.spec, pickOne(f, q, opt), q))}
+            onClick={() => edit(keys, (f) => afterAnswer(ctx.spec, pickOne(f, q, opt), q), "pick")}
             className={on ? styles.chipOn : styles.chipOff}
           >
             {opt.label}
@@ -72,7 +72,7 @@ function ManyChecks({ q, ctx, keys }: { q: ChecklistQuestion; ctx: QuestionCtx; 
               type="checkbox"
               checked={on}
               disabled={busy}
-              onChange={() => edit(keys, (f) => afterAnswer(ctx.spec, toggleMany(f, q, opt), q))}
+              onChange={() => edit(keys, (f) => afterAnswer(ctx.spec, toggleMany(f, q, opt), q), "pick")}
               className={styles.checkBox}
             />
             <span className="min-w-0 break-words">{opt.label}</span>

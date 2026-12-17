@@ -12,6 +12,12 @@ export type ChecklistKindConfig = {
   pdfName: string;
   /** 사진·파일 채우기 방식 — replace 는 통째로 바꾸고, merge 는 파일에서 읽힌 질문만 덮는다. */
   fill: "replace" | "merge";
+  /**
+   * 창 다루기 — classic 은 기업인증 창 그대로다. preview 는 정책자금 승인 시안(노션 NO.1003) 그대로:
+   * ×·닫기·ESC 로 닫으면 저장하지 않은 답을 버리고(ESC 는 차림표가 열려 있어도 창을 닫는다), 막·차림표 바깥을 눌러도 닫지 않으며,
+   * 알림 줄은 선택지·네모를 고를 때만 지우고, 윗줄 단추·차림표는 글자만 쓴다.
+   */
+  dialog: "classic" | "preview";
 };
 
 export const CHECKLIST_KIND_CONFIG: Record<ChecklistKind, ChecklistKindConfig> = {
@@ -24,6 +30,7 @@ export const CHECKLIST_KIND_CONFIG: Record<ChecklistKind, ChecklistKindConfig> =
     savedMessage: "저장했습니다. 기업인증 리포트는 2분쯤 뒤 첨부 파일에 붙습니다.",
     pdfName: "기업인증 질문 리스트",
     fill: "replace",
+    dialog: "classic",
   },
   "policy-fund": {
     kind: "policy-fund",
@@ -34,5 +41,6 @@ export const CHECKLIST_KIND_CONFIG: Record<ChecklistKind, ChecklistKindConfig> =
     savedMessage: "저장했습니다.",
     pdfName: "정책자금 체크리스트",
     fill: "merge",
+    dialog: "preview",
   },
 };

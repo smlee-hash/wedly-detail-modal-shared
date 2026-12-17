@@ -14,6 +14,8 @@ export type PanelStyles = {
   toolbar: string;
   photoBtn: string;
   sheetBtn: string;
+  /** 차림표를 붙이는 단추 감싸개 — 큰 창은 휴대폰 폭에서 윗줄 오른쪽 끝에 붙인다(승인 시안 .big .menu{right:14px}). */
+  menuAnchor: string;
   menu: string;
   menuItem: string;
   /** 「PDF · 인쇄」 단추 밑의 설명 글 — 없으면(null) 그리지 않는다. */
@@ -95,6 +97,7 @@ const NORMAL: PanelStyles = {
   photoBtn:
     "inline-flex items-center gap-1.5 rounded-lg border border-wedly-bd-blue bg-wedly-bg-blue/40 hover:bg-wedly-bg-blue/70 px-3 py-1.5 min-h-[40px] sm:min-h-[32px] text-[13px] sm:text-[12px] font-semibold text-wedly-accent-ink transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent/30",
   sheetBtn: `${NORMAL_BTN} font-medium bg-white text-wedly-t2 border border-wedly-bd hover:bg-wedly-bg-gray inline-flex items-center gap-1.5`,
+  menuAnchor: "relative",
   menu: "absolute left-0 top-full mt-1.5 z-20 w-52 rounded-xl border border-wedly-bd bg-white p-1.5 shadow-wedly-overlay",
   menuItem:
     "w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] text-wedly-t1 hover:bg-wedly-bg-blue/40 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent/30",
@@ -152,11 +155,12 @@ const LARGE: PanelStyles = {
   head: "px-6 py-4 border-b border-wedly-bd bg-white flex items-center justify-between gap-3 shrink-0",
   title: "block text-wedly-page",
   company: "text-wedly-sub text-wedly-muted truncate",
-  toolbar: "px-6 py-3 border-b border-wedly-bd bg-wedly-bg-gray/40 flex flex-wrap items-center gap-2 shrink-0",
+  toolbar: "relative px-6 py-3 border-b border-wedly-bd bg-wedly-bg-gray/40 flex flex-wrap items-center gap-2 shrink-0",
   photoBtn:
     "inline-flex items-center justify-center gap-1.5 rounded-[10px] border border-wedly-bd-blue bg-wedly-bg-blue/40 hover:bg-wedly-bg-blue/70 px-[18px] py-2 min-h-[40px] text-wedly-section font-semibold text-wedly-accent-ink transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent/30",
   sheetBtn: `${LARGE_BTN} font-medium bg-white text-wedly-t2 border border-wedly-bd hover:bg-wedly-bg-gray gap-1.5`,
-  menu: "absolute left-0 max-[680px]:left-auto max-[680px]:right-0 top-full mt-1.5 z-20 w-52 rounded-xl border border-wedly-bd bg-white p-1.5 shadow-wedly-overlay",
+  menuAnchor: "relative max-[680px]:static",
+  menu: "absolute left-0 top-full mt-1.5 max-[680px]:left-auto max-[680px]:right-[14px] max-[680px]:top-[58px] max-[680px]:mt-0 z-20 w-[200px] rounded-xl border border-wedly-bd bg-white p-1.5 shadow-wedly-overlay",
   menuItem:
     "w-full flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-wedly-section text-wedly-t1 hover:bg-wedly-bg-blue/40 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent/30",
   menuNote: null,
