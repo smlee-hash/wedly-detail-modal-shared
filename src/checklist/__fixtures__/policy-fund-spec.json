@@ -1,0 +1,233 @@
+{
+  "kind": "policy-fund",
+  "version": "policy-fund-v1",
+  "title": "정책자금 체크리스트",
+  "header": [],
+  "groups": [
+    {
+      "id": "main",
+      "title": "",
+      "questions": [
+        {
+          "id": "hasLoan",
+          "no": 1,
+          "say": "현재 갚고 계신 대출이 있으신가요?",
+          "bold": [],
+          "type": "one",
+          "cells": [
+            "loan.has"
+          ],
+          "options": [
+            {
+              "label": "예",
+              "set": {
+                "loan.has": "yes"
+              }
+            },
+            {
+              "label": "아니오",
+              "set": {
+                "loan.has": "no"
+              }
+            }
+          ]
+        },
+        {
+          "id": "loans",
+          "no": 1,
+          "say": "갚고 계신 대출을 하나씩 적어 주세요.",
+          "bold": [],
+          "type": "rows",
+          "cells": [],
+          "when": {
+            "cell": "loan.has",
+            "value": "yes"
+          },
+          "list": "loans",
+          "rowLabel": "대출",
+          "addLabel": "대출 추가",
+          "maxRows": 20,
+          "fields": [
+            {
+              "id": "place",
+              "say": "대출을 어디서 받으셨나요?",
+              "type": "one",
+              "options": [
+                {
+                  "label": "시중은행",
+                  "value": "bank"
+                },
+                {
+                  "label": "정책자금",
+                  "value": "policy"
+                }
+              ]
+            },
+            {
+              "id": "borrowed",
+              "say": "얼마를 빌리셨나요?",
+              "type": "int",
+              "after": "만원",
+              "min": 0,
+              "max": 99999999
+            },
+            {
+              "id": "left",
+              "say": "얼마나 남아 있나요?",
+              "type": "int",
+              "after": "만원",
+              "min": 0,
+              "max": 99999999
+            },
+            {
+              "id": "borrowedAt",
+              "say": "언제 빌리셨나요?",
+              "type": "month"
+            }
+          ]
+        },
+        {
+          "id": "overdue",
+          "no": 2,
+          "say": "대출이나 카드값이 밀린 적이 있으신가요?",
+          "bold": [],
+          "type": "one",
+          "cells": [
+            "credit.overdue"
+          ],
+          "options": [
+            {
+              "label": "예",
+              "set": {
+                "credit.overdue": "yes"
+              }
+            },
+            {
+              "label": "아니오",
+              "set": {
+                "credit.overdue": "no"
+              }
+            }
+          ]
+        },
+        {
+          "id": "score",
+          "no": 3,
+          "say": "대표님의 신용점수는 몇 점인가요?",
+          "bold": [],
+          "type": "int",
+          "cells": [
+            "credit.score"
+          ],
+          "after": "점",
+          "min": 0,
+          "max": 1000
+        },
+        {
+          "id": "arrears",
+          "no": 4,
+          "say": "현재 밀린 세금이나 4대보험료가 있으신가요?",
+          "bold": [],
+          "type": "one",
+          "cells": [
+            "arrears.has"
+          ],
+          "options": [
+            {
+              "label": "예",
+              "set": {
+                "arrears.has": "yes"
+              }
+            },
+            {
+              "label": "아니오",
+              "set": {
+                "arrears.has": "no",
+                "arrears.nationalTax": "no",
+                "arrears.localTax": "no",
+                "arrears.socialIns": "no"
+              }
+            }
+          ]
+        },
+        {
+          "id": "arrearsKind",
+          "no": 4,
+          "say": "어떤 것이 밀려 있나요?",
+          "bold": [],
+          "type": "many",
+          "cells": [
+            "arrears.nationalTax",
+            "arrears.localTax",
+            "arrears.socialIns"
+          ],
+          "when": {
+            "cell": "arrears.has",
+            "value": "yes"
+          },
+          "keepOthers": true,
+          "alsoAccept": [
+            "unknown"
+          ],
+          "options": [
+            {
+              "label": "국세",
+              "set": {
+                "arrears.nationalTax": "yes"
+              }
+            },
+            {
+              "label": "지방세",
+              "set": {
+                "arrears.localTax": "yes"
+              }
+            },
+            {
+              "label": "4대보험료",
+              "set": {
+                "arrears.socialIns": "yes"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "cells": [
+    {
+      "id": "loan.has",
+      "name": "현재 갚고 계신 대출이 있으신가요?",
+      "kind": "choice"
+    },
+    {
+      "id": "credit.overdue",
+      "name": "대출이나 카드값이 밀린 적이 있으신가요?",
+      "kind": "choice"
+    },
+    {
+      "id": "credit.score",
+      "name": "대표님의 신용점수는 몇 점인가요?",
+      "kind": "int"
+    },
+    {
+      "id": "arrears.has",
+      "name": "현재 밀린 세금이나 4대보험료가 있으신가요?",
+      "kind": "choice"
+    },
+    {
+      "id": "arrears.nationalTax",
+      "name": "어떤 것이 밀려 있나요?",
+      "kind": "choice"
+    },
+    {
+      "id": "arrears.localTax",
+      "name": "어떤 것이 밀려 있나요?",
+      "kind": "choice"
+    },
+    {
+      "id": "arrears.socialIns",
+      "name": "어떤 것이 밀려 있나요?",
+      "kind": "choice"
+    }
+  ]
+}
