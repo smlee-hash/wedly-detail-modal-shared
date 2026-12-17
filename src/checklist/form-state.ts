@@ -310,9 +310,10 @@ export function answersFromForm(spec: ChecklistSpec, form: ChecklistForm, now: D
   for (const q of allQuestions(spec)) {
     if (!isQuestionShown(q, form)) {
       // 조건이 안 맞아 숨은 질문은 칸 오류를 보지 않는다. 여러 줄은 답에 싣지 않는다 — 폼에는 창이 열린 동안 남아 다시 보이면 되살아난다.
-      // 여러 개 고르기는 「아니오」·「모름」처럼 다른 체크리스트와 함께 쓰는 값을 지우지 않고, 「예」로 켜 둔 칸만 비운다(서버가 거절한다).
+      // 여러 개 고르기는 앞 질문이 비어 있으면 켜 둔 체크를 그대로 싣는다(승인 시안 저장과 같다 — 기업인증과 함께 쓰는 답이 지워지지 않게).
+      // 앞 질문이 다른 답(「아니오」)이면 「예」로 켜 둔 칸만 비운다(서버가 거절한다). 「아니오」·「모름」은 다른 체크리스트 값일 수 있어 둔다.
       if (isRowsQuestion(q)) rows[q.list] = [];
-      else if (q.type === "many") for (const id of positiveCells(q, values)) values[id] = null;
+      else if (q.type === "many" && q.when && (form.values[q.when.cell] ?? null) !== null) for (const id of positiveCells(q, values)) values[id] = null;
       continue;
     }
     if (q.type === "int") {

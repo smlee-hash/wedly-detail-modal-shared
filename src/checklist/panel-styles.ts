@@ -78,15 +78,19 @@ const INPUT_BAD = "border-wedly-red focus:border-wedly-red focus:ring-wedly-red/
 const CHIP_FOCUS = "transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent/40 disabled:opacity-60";
 const CHECK_BOX = "shrink-0 accent-wedly-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent/30";
 
+/** 큰 창 키보드 초점 — 시안 :focus-visible{outline:2px solid rgba(0,106,255,.45);outline-offset:1px}. 단추·칸·체크 네모 자신에 그린다. */
+const LARGE_FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-wedly-accent/45";
+const LARGE_FOCUS_BTN = `${LARGE_FOCUS} transition-colors disabled:opacity-60 disabled:cursor-default`;
+
 /** 큰 창 체크칸 한 개 — 시안 .big .ck: 테두리 상자, 켜지면 파란 테두리·옅은 파란 바탕·굵은 글. 저장 중(비활성)이면 흐리게. */
 const LARGE_CHECK = [
   "min-h-[44px] min-w-0 gap-2.5 cursor-pointer rounded-[10px] border border-wedly-bd bg-white py-2 pl-3.5 pr-[18px] text-wedly-section text-wedly-t1 transition-colors",
   "has-[:checked]:border-wedly-accent has-[:checked]:bg-wedly-bg-blue/40 has-[:checked]:font-semibold",
-  "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-wedly-accent/30 has-[:disabled]:cursor-default has-[:disabled]:opacity-60",
+  "has-[:disabled]:cursor-default has-[:disabled]:opacity-60",
 ].join(" ");
 
 const NORMAL_BTN = `inline-flex items-center justify-center rounded-lg px-4 py-2 min-h-[40px] sm:min-h-[32px] text-[14px] sm:text-[13px] ${FOCUS_BTN}`;
-const LARGE_BTN = `inline-flex items-center justify-center rounded-[10px] px-[18px] py-2 min-h-[40px] text-wedly-section ${FOCUS_BTN}`;
+const LARGE_BTN = `inline-flex items-center justify-center rounded-[10px] px-[18px] py-2 min-h-[40px] text-wedly-section ${LARGE_FOCUS_BTN}`;
 
 const NORMAL: PanelStyles = {
   overlay: "fixed inset-0 z-[120] flex items-center justify-center bg-black/45 p-3 sm:p-6",
@@ -158,15 +162,15 @@ const LARGE: PanelStyles = {
   head: "px-6 py-4 border-b border-wedly-bd bg-white flex items-center justify-between gap-3 shrink-0",
   title: "block text-wedly-page",
   company: "text-wedly-sub text-wedly-muted truncate",
-  closeX: "w-8 h-8 inline-flex items-center justify-center rounded-lg text-wedly-t2 hover:bg-wedly-bg-gray transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent shrink-0 text-lg leading-none",
+  closeX: `w-8 h-8 inline-flex items-center justify-center rounded-lg text-wedly-t2 hover:bg-wedly-bg-gray transition-colors ${LARGE_FOCUS} shrink-0 text-lg leading-none`,
   toolbar: "relative px-6 py-3 border-b border-wedly-bd bg-wedly-bg-gray/40 flex flex-wrap items-center gap-2 shrink-0",
   photoBtn:
-    "inline-flex items-center justify-center gap-1.5 rounded-[10px] border border-wedly-bd-blue bg-wedly-bg-blue/25 px-[18px] py-2 min-h-[40px] text-wedly-section font-semibold text-wedly-accent-ink transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent/30",
+    `inline-flex items-center justify-center gap-1.5 rounded-[10px] border border-wedly-bd-blue bg-wedly-bg-blue/25 px-[18px] py-2 min-h-[40px] text-wedly-section font-semibold text-wedly-accent-ink transition-colors disabled:opacity-50 ${LARGE_FOCUS}`,
   sheetBtn: `${LARGE_BTN} font-medium bg-white text-wedly-t2 border border-wedly-bd hover:bg-wedly-bg-gray gap-1.5`,
   menuAnchor: "relative max-[681px]:static",
   menu: "absolute left-0 top-full mt-1.5 max-[681px]:left-auto max-[681px]:right-[14px] max-[681px]:top-[58px] max-[681px]:mt-0 z-20 w-[200px] rounded-xl border border-wedly-bd bg-white p-1.5 shadow-wedly-overlay",
   menuItem:
-    "w-full flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-wedly-section font-semibold text-wedly-navy hover:bg-wedly-bg-blue/40 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent/30",
+    `w-full flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-wedly-section font-semibold text-wedly-navy hover:bg-wedly-bg-blue/40 transition-colors ${LARGE_FOCUS}`,
   menuNote: null,
   body: "flex-1 overflow-y-auto px-6 py-5 max-[681px]:p-3 grid gap-[18px] min-w-0 content-start auto-rows-max",
   groups: "grid gap-[18px] min-w-0",
@@ -187,23 +191,23 @@ const LARGE: PanelStyles = {
   err: "text-wedly-sub text-wedly-red-ink",
   chips: "flex flex-wrap gap-2",
   qChips: "flex flex-wrap gap-2 max-[681px]:grid max-[681px]:grid-cols-2 [&>button]:min-w-[92px]",
-  chipOn: `min-h-[44px] px-5 max-[681px]:px-4 py-2 rounded-[10px] border text-wedly-section ${CHIP_FOCUS} bg-wedly-accent border-wedly-accent text-white font-semibold`,
-  chipOff: `min-h-[44px] px-5 max-[681px]:px-4 py-2 rounded-[10px] border text-wedly-section ${CHIP_FOCUS} bg-white border-wedly-bd text-wedly-t1 hover:bg-wedly-bg-blue/40`,
+  chipOn: `min-h-[44px] px-5 max-[681px]:px-4 py-2 rounded-[10px] border text-wedly-section transition-colors ${LARGE_FOCUS} disabled:opacity-60 bg-wedly-accent border-wedly-accent text-white font-semibold`,
+  chipOff: `min-h-[44px] px-5 max-[681px]:px-4 py-2 rounded-[10px] border text-wedly-section transition-colors ${LARGE_FOCUS} disabled:opacity-60 bg-white border-wedly-bd text-wedly-t1 hover:bg-wedly-bg-blue/40`,
   manyFlex: "flex flex-wrap gap-2",
   manyGrid: "grid grid-cols-2 sm:grid-cols-3 gap-2",
   check: `flex items-center ${LARGE_CHECK}`,
   checkAlone: `flex items-center ${LARGE_CHECK}`,
   checkInline: `inline-flex items-center ${LARGE_CHECK}`,
-  checkBox: `h-5 w-5 ${CHECK_BOX}`,
-  input:
-    "rounded-[10px] border bg-white text-wedly-t1 px-3.5 py-2 min-h-[44px] text-wedly-section placeholder:text-wedly-muted hover:border-wedly-bd-blue focus:outline-none focus:ring-2 transition-colors disabled:bg-wedly-bg-gray/40 disabled:text-wedly-muted",
-  inputOk: INPUT_OK,
-  inputBad: INPUT_BAD,
+  checkBox: `h-5 w-5 shrink-0 accent-wedly-accent ${LARGE_FOCUS}`,
+  input: `rounded-[10px] border bg-white text-wedly-t1 px-3.5 py-2 min-h-[44px] text-wedly-section placeholder:text-wedly-muted hover:border-wedly-bd-blue ${LARGE_FOCUS} transition-colors disabled:bg-wedly-bg-gray/40 disabled:text-wedly-muted`,
+  // 시안: 초점이 가도 테두리 색은 그대로(윤곽만), 틀린 칸은 마우스를 올려도 빨간 테두리.
+  inputOk: "border-wedly-bd",
+  inputBad: "border-wedly-red hover:border-wedly-red",
   label: "text-wedly-section font-semibold text-wedly-t1",
   unit: "inline-flex items-center gap-2 text-wedly-section text-wedly-t1",
   row: "rounded-xl border border-wedly-bd overflow-hidden",
   rowHead: "flex justify-between items-center pl-[18px] pr-3 py-2.5 bg-wedly-bg-gray/55 border-b border-wedly-bd text-wedly-section font-bold text-wedly-navy",
-  rowDel: `rounded-md px-3 py-1 min-h-[32px] text-wedly-sub text-wedly-t2 hover:bg-wedly-bg-red hover:text-wedly-red-ink ${FOCUS_BTN}`,
+  rowDel: `rounded-md px-3 py-1 min-h-[32px] text-wedly-sub text-wedly-t2 hover:bg-wedly-bg-red hover:text-wedly-red-ink ${LARGE_FOCUS_BTN}`,
   rowFields: "grid grid-cols-2 max-[681px]:grid-cols-1 gap-x-6 gap-y-5 p-[18px] max-[681px]:p-3.5",
   rowField: "grid gap-2 content-start min-w-0",
   rowFieldTitle: "text-wedly-section font-semibold text-wedly-t1",
