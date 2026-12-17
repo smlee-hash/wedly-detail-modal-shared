@@ -99,7 +99,7 @@ export function ChecklistBar({ config, state, subText, reportFailed, second, tri
       disabled={disabled}
       aria-haspopup={isNew || isSaved ? "dialog" : undefined}
       className={[
-        "grow w-full min-w-0 min-h-[76px] max-[681px]:min-h-[72px] px-6 py-3.5 max-[681px]:px-3.5 max-[681px]:py-3 flex items-center justify-between gap-3.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-wedly-accent/45",
+        "grow w-full min-w-0 min-h-[76px] max-[681px]:min-h-[72px] px-6 py-3.5 max-[681px]:px-3.5 max-[681px]:py-3 flex items-center justify-between gap-3.5 text-left leading-[1.45] cursor-pointer disabled:cursor-default transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-wedly-accent/45",
         barTone(state, config.tone, second),
       ].join(" ")}
     >
@@ -109,29 +109,29 @@ export function ChecklistBar({ config, state, subText, reportFailed, second, tri
         </span>
         <span className="grid gap-0.5 min-w-0">
           <span className="flex items-center gap-2 flex-wrap">
-            <span className={`text-wedly-page font-bold ${isNew ? "text-white" : "text-wedly-navy"}`}>{config.title}</span>
+            <span className={`text-wedly-page leading-[24px] font-bold ${isNew ? "text-white" : "text-wedly-navy"}`}>{config.title}</span>
             {isNew && (
-              <span className="rounded-full bg-wedly-bg-yellow text-wedly-t1 px-2 py-0.5 text-wedly-hint font-bold whitespace-nowrap">미작성</span>
+              <span className="rounded-full bg-wedly-bg-yellow text-wedly-t1 px-2 py-0.5 text-wedly-hint leading-[1.45] font-bold whitespace-nowrap">미작성</span>
             )}
             {isSaved && (
-              <span className="rounded-full bg-wedly-bg-green/75 text-wedly-green-ink px-2 py-0.5 text-wedly-hint font-bold whitespace-nowrap">
+              <span className="rounded-full bg-wedly-bg-green/75 text-wedly-green-ink px-2 py-0.5 text-wedly-hint leading-[1.45] font-bold whitespace-nowrap">
                 작성 완료
               </span>
             )}
           </span>
-          <span className={`text-wedly-sub min-w-0 ${subTone(state, reportFailed)}`}>{subText}</span>
+          <span className={`text-wedly-sub leading-[1.45] min-w-0 ${subTone(state, reportFailed)}`}>{subText}</span>
         </span>
       </span>
       {isNew && (
-        <span className="rounded-[10px] bg-white text-wedly-accent-ink px-[18px] py-2.5 text-wedly-section font-bold whitespace-nowrap shrink-0">입력하기</span>
+        <span className="rounded-[10px] bg-white text-wedly-accent-ink px-[18px] py-2.5 text-wedly-section leading-[1.45] font-bold whitespace-nowrap shrink-0">입력하기</span>
       )}
       {isSaved && (
-        <span className="rounded-[10px] bg-white border border-wedly-bd-green text-wedly-green-ink px-[18px] py-2.5 text-wedly-section font-bold whitespace-nowrap shrink-0">
+        <span className="rounded-[10px] bg-white border border-wedly-bd-green text-wedly-green-ink px-[18px] py-2.5 text-wedly-section leading-[1.45] font-bold whitespace-nowrap shrink-0">
           보기 · 수정
         </span>
       )}
       {state === "failed" && (
-        <span className="rounded-[10px] bg-white border border-wedly-bd-red text-wedly-red-ink px-[18px] py-2.5 text-wedly-section font-bold whitespace-nowrap shrink-0">
+        <span className="rounded-[10px] bg-white border border-wedly-bd-red text-wedly-red-ink px-[18px] py-2.5 text-wedly-section leading-[1.45] font-bold whitespace-nowrap shrink-0">
           다시 시도
         </span>
       )}
