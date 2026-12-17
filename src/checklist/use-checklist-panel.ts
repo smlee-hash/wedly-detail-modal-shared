@@ -83,6 +83,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
   const companyName = companyNameOfRow(row);
   const draftKey = `${kind}|${String(row._id ?? "")}|${bizno}`;
   const hasBiz = bizno !== "";
+  const previewDialog = config.dialog === "preview";
 
   const [attempt, setAttempt] = useState(0);
   const [loadError, setLoadError] = useState<LoadError>(null);
@@ -110,11 +111,13 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
   const epoch = useRef(0);
   /** 서버가 마지막으로 알려 준 공유 값 — 「되돌리기」가 쓴다. */
   const sharedValues = useRef<ChecklistShared | null>(null);
+  /** 승인 시안 창(preview)을 닫을 때마다 올린다 — 닫기 전에 보낸 저장·읽기 응답이 버린 답을 되살리지 않게 한다. */
+  const session = useRef(0);
   /** 지금 값 — row 는 앱마다 업체를 정하는 칸이 달라(사업자번호·줄 번호) 통째로 통로에 넘긴다. 새 객체로 와도 다시 부르지 않게 ref 로 읽는다. */
-  const latest = useRef({ spec, form, saved, row, conflict });
+  const latest = useRef({ spec, form, saved, row, conflict, restored });
 
   useEffect(() => {
-    latest.current = { spec, form, saved, row, conflict };
+    latest.current = { spec, form, saved, row, conflict, restored };
   });
 
   useEffect(() => {
@@ -229,10 +232,35 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
   // 닫을 때가 아니라 열 때 지운다 — 저장 응답이 닫은 뒤에 와도 다시 연 창에 남지 않게.
   const dropSavedNotice = useCallback(() => setMsg((m) => (m?.kind === "ok" ? null : m)), []);
 
+  // 승인 시안 창은 닫으면 저장하지 않은 답을 버린다 — 다음에 열면 마지막 저장본(그 사이 다른 사람이 저장했으면 그 저장본)이 보인다.
+  const discardUnsaved = useCallback(() => {
+    const { spec: nowSpec, saved: nowSaved, conflict: nowConflict } = latest.current;
+    session.current += 1;
+    touched.current = false;
+    dropDraft(draftKey);
+    setRestored(false);
+    setErrs(NO_ERRS);
+    setMsg(null);
+    setFileName(null);
+    setConflict(null);
+    if (!nowSpec) return;
+    if (nowConflict && !nowConflict.saved && !nowConflict.shared) {
+      setAttempt((n) => n + 1);
+      return;
+    }
+    const base = nowConflict ?? { saved: nowSaved, shared: sharedValues.current };
+    epoch.current += 1;
+    sharedValues.current = base.shared;
+    setSaved(base.saved);
+    setSharedAt(base.shared?.at ?? null);
+    setForm(formForServer(nowSpec, base.saved, base.shared));
+  }, [draftKey]);
+
   const closeDialog = useCallback(() => {
     setSheetMenuOpen(false);
+    if (previewDialog) discardUnsaved();
     onClose(kind);
-  }, [onClose, kind]);
+  }, [onClose, kind, previewDialog, discardUnsaved]);
 
   function onBarClick() {
     if (!hasBiz || loading || forbidden) return;
@@ -241,21 +269,24 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
       setAttempt((n) => n + 1);
       return;
     }
-    dropSavedNotice();
+    if (previewDialog) {
+      setMsg(null);
+      setErrs(NO_ERRS);
+    } else dropSavedNotice();
     requestOpen(kind, "user");
   }
 
   useEffect(() => {
     sheetMenuOpenRef.current = menuOpen;
-    if (!menuOpen) return;
+    if (!menuOpen || previewDialog) return;
     const onPointerDown = (e: MouseEvent) => {
       if (sheetMenuRef.current && !sheetMenuRef.current.contains(e.target as Node)) setSheetMenuOpen(false);
     };
     document.addEventListener("mousedown", onPointerDown);
     return () => document.removeEventListener("mousedown", onPointerDown);
-  }, [menuOpen]);
+  }, [menuOpen, previewDialog]);
 
-  // 창이 열리면 창으로 초점을 옮기고 ESC 로 닫는다(메뉴가 열려 있으면 메뉴부터). 닫히면 초점을 바로 돌려 놓는다.
+  // 창이 열리면 창으로 초점을 옮기고 ESC 로 닫는다(classic 은 메뉴가 열려 있으면 메뉴부터). 닫히면 초점을 바로 돌려 놓는다.
   useEffect(() => {
     if (!dialogOpen) {
       if (wasOpenRef.current) {
@@ -270,16 +301,18 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
-      if (sheetMenuOpenRef.current) setSheetMenuOpen(false);
+      if (sheetMenuOpenRef.current && !previewDialog) setSheetMenuOpen(false);
       else closeDialog();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [dialogOpen, closeDialog]);
+  }, [dialogOpen, closeDialog, previewDialog]);
 
-  const edit = useCallback<EditFn>((keys, fn) => {
+  // 승인 시안 창은 선택지·네모를 고를 때만 알림 줄을 지운다(글자 입력·줄 더하기·지우기로는 남는다). 충돌·되살림 안내는 단추와 함께 남긴다.
+  const edit = useCallback<EditFn>((keys, fn, how) => {
     touched.current = true;
-    dropSavedNotice();
+    if (!previewDialog) dropSavedNotice();
+    else if (how === "pick" && !latest.current.conflict && !latest.current.restored) setMsg(null);
     setForm((f) => (f ? fn(f) : f));
     setErrs((prev) => {
       if (!keys.some((k) => k in prev.byField)) return prev;
@@ -287,7 +320,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
       for (const k of keys) delete byField[k];
       return { ...prev, byField };
     });
-  }, [dropSavedNotice]);
+  }, [dropSavedNotice, previewDialog]);
 
   const resetErrs = useCallback(() => setErrs(NO_ERRS), []);
 
@@ -318,14 +351,17 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
     }
     setBusy("read");
     setMsg({ kind: "info", text: "사진·파일에서 답을 읽는 중입니다… (최대 30초 정도 걸릴 수 있습니다)" });
+    const mine = session.current;
     try {
       const prepared = await compressImageIfNeeded(file);
+      if (session.current !== mine) return;
       if (prepared.size > MAX_CHECKLIST_MEDIA_BYTES) {
         setMsg({ kind: "no", text: PHOTO_TOO_BIG });
         return;
       }
       const base64 = await readAsBase64(prepared);
       const r = await client.readChecklistFile(row, base64);
+      if (session.current !== mine) return;
       if (r.ok) {
         touched.current = true;
         setForm((f) => (config.fill === "merge" && f ? mergeAnswersIntoForm(spec, f, r.answers) : formFromAnswers(spec, r.answers)));
@@ -336,7 +372,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
         setMsg({ kind: "no", text: errorText(r) });
       }
     } catch {
-      setMsg({ kind: "no", text: FILE_READ_FAILED });
+      if (session.current === mine) setMsg({ kind: "no", text: FILE_READ_FAILED });
     } finally {
       setBusy(null);
     }
@@ -349,8 +385,20 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
     setBusy("save");
     setMsg({ kind: "info", text: "답을 검사하고 저장하는 중입니다…" });
     epoch.current += 1;
+    const mine = session.current;
     try {
       const r = await client.saveChecklist(row, answers, fileName, saved?.savedAt ?? null, sharedAt);
+      // 응답 전에 창을 닫았으면(승인 시안 창) 폼은 이미 버렸다 — 저장됐으면 그 저장본을 폼에 놓고, 실패면 다음 저장이 다시 알린다.
+      if (session.current !== mine) {
+        if (!r.ok) return;
+        epoch.current += 1;
+        sharedValues.current = null;
+        setSaved(r.saved);
+        setSharedAt(null);
+        setForm(formForServer(spec, r.saved, null));
+        onSaved(kind);
+        return;
+      }
       if (r.ok) {
         epoch.current += 1;
         touched.current = false;
@@ -385,11 +433,13 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
     if (!answers) return;
     setBusy(mode);
     setMsg(null);
+    const mine = session.current;
     try {
       const untouched = !touched.current && saved === null && sharedAt === null;
       const payloadAnswers = untouched || isBlankAnswers(answers) ? null : answers;
       const r = await client.fetchChecklistSheet(row, payloadAnswers, companyName, mode === "print" ? "png" : "pdf");
       if (!r.ok) {
+        if (session.current !== mine) return;
         const map = fieldErrorMap(r.fieldErrors, spec);
         setErrs(map);
         setMsg({ kind: "no", text: Object.keys(map.byField).length > 0 ? fixText(map) : r.message });
@@ -401,6 +451,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
         await printPngBlob(r.blob);
       }
     } catch {
+      if (session.current !== mine) return;
       setMsg({ kind: "no", text: mode === "print" ? "인쇄 창을 열지 못했습니다. 다시 시도해 주세요." : "PDF를 내려받지 못했습니다. 다시 시도해 주세요." });
     } finally {
       setBusy(null);
@@ -491,6 +542,8 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
     // 숫자 칸이 쉼표·빈칸을 빼 주고 자릿수·폭을 max 로 정하는 것은 큰 창(정책자금)뿐이다 — 기업인증 숫자 칸은 지금 그대로.
     digitsOnly: config.size === "large",
     closeDialog,
+    /** 창 바깥 막을 눌렀을 때 — 승인 시안 창은 닫지 않는다. */
+    onBackdrop: previewDialog ? undefined : closeDialog,
     toggleMenu: () => setSheetMenuOpen((v) => !v),
     closeMenu: () => setSheetMenuOpen(false),
     edit,

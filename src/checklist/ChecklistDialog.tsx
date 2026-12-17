@@ -32,6 +32,7 @@ function PrintIcon({ size, className }: { size: number; className: string }) {
 
 function SheetMenu({ p }: { p: PanelController }) {
   const { styles, busy, onSheet } = p;
+  const icons = p.config.dialog === "classic";
   return (
     <div role="menu" aria-label="PDF 다운로드 및 인쇄" className={styles.menu}>
       <button
@@ -44,11 +45,13 @@ function SheetMenu({ p }: { p: PanelController }) {
         }}
         className={styles.menuItem}
       >
-        <svg width="15" height="15" {...SVG} strokeWidth="2" className="shrink-0 text-wedly-accent-ink">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-          <polyline points="7 10 12 15 17 10" />
-          <line x1="12" y1="15" x2="12" y2="3" />
-        </svg>
+        {icons && (
+          <svg width="15" height="15" {...SVG} strokeWidth="2" className="shrink-0 text-wedly-accent-ink">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+        )}
         <span className="min-w-0">
           <span className="block font-semibold leading-tight text-wedly-navy">PDF 다운로드</span>
           {styles.menuNote && <span className={styles.menuNote}>질문지 PDF 파일 저장</span>}
@@ -64,7 +67,7 @@ function SheetMenu({ p }: { p: PanelController }) {
         }}
         className={styles.menuItem}
       >
-        <PrintIcon size={15} className="shrink-0 text-wedly-t2" />
+        {icons && <PrintIcon size={15} className="shrink-0 text-wedly-t2" />}
         <span className="min-w-0">
           <span className="block font-semibold leading-tight text-wedly-navy">인쇄</span>
           {styles.menuNote && <span className={styles.menuNote}>종이 질문지 바로 출력</span>}
@@ -77,17 +80,21 @@ function SheetMenu({ p }: { p: PanelController }) {
 function Toolbar({ p }: { p: PanelController }) {
   const { styles, busy, menuOpen, fileInput, sheetMenuRef } = p;
   const sheetBusy = busy === "pdf" || busy === "print";
+  // 정책자금 승인 시안은 윗줄 단추가 글자뿐이고 차림표 단추 끝에 「▾」를 붙인다.
+  const icons = p.config.dialog === "classic";
   return (
     <div className={styles.toolbar}>
       <input ref={fileInput} type="file" accept={FILE_ACCEPT} className="hidden" onChange={(e) => void p.onPickFile(e)} />
       <button type="button" disabled={busy !== null} onClick={() => fileInput.current?.click()} className={styles.photoBtn}>
-        <svg width="14" height="14" {...SVG} strokeWidth="2" className="shrink-0">
-          <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
-          <circle cx="12" cy="13" r="3" />
-        </svg>
+        {icons && (
+          <svg width="14" height="14" {...SVG} strokeWidth="2" className="shrink-0">
+            <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+            <circle cx="12" cy="13" r="3" />
+          </svg>
+        )}
         <span>{busy === "read" ? "사진 읽는 중…" : "사진·PDF로 채우기"}</span>
       </button>
-      <div ref={sheetMenuRef} className="relative">
+      <div ref={sheetMenuRef} className={styles.menuAnchor}>
         <button
           type="button"
           className={styles.sheetBtn}
@@ -96,11 +103,13 @@ function Toolbar({ p }: { p: PanelController }) {
           aria-expanded={menuOpen}
           onClick={p.toggleMenu}
         >
-          <PrintIcon size={14} className="shrink-0" />
-          <span>{sheetBusy ? "만드는 중…" : "PDF · 인쇄"}</span>
-          <svg width="12" height="12" {...SVG} strokeWidth="2.2" className={`shrink-0 transition-transform ${menuOpen ? "rotate-180" : ""}`}>
-            <path d="m6 9 6 6 6-6" />
-          </svg>
+          {icons && <PrintIcon size={14} className="shrink-0" />}
+          <span>{sheetBusy ? "만드는 중…" : icons ? "PDF · 인쇄" : "PDF · 인쇄 ▾"}</span>
+          {icons && (
+            <svg width="12" height="12" {...SVG} strokeWidth="2.2" className={`shrink-0 transition-transform ${menuOpen ? "rotate-180" : ""}`}>
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          )}
         </button>
         {menuOpen && <SheetMenu p={p} />}
       </div>
@@ -252,7 +261,7 @@ export function ChecklistDialog({ p, spec, form }: { p: PanelController; spec: C
   const { styles, config, companyName } = p;
   if (typeof document === "undefined") return null;
   return createPortal(
-    <div className={styles.overlay} onClick={p.closeDialog}>
+    <div className={styles.overlay} onClick={p.onBackdrop}>
       <div
         ref={p.dialogRef}
         role="dialog"

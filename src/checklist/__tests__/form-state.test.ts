@@ -118,12 +118,12 @@ describe("정책자금 검사 글", () => {
     ["2023-13", false],
     ["2023-0", false],
     ["-5", false],
-    ["1949-5", false],
-    ["2027", false],
-    ["2027-1", false],
+    ["1899-5", false],
+    ["2100", false],
     ["2023-5", "2023-05"],
     ["2026-12", "2026-12"],
-    ["1950-1", "1950-01"],
+    ["1900-1", "1900-01"],
+    ["2099-12", "2099-12"],
     ["2024", "2024"],
   ])("빌린 때 %s", (text, expected) => {
     const f = setRowText(addRow(withLoans(), LOANS), LOANS, 0, "borrowedAt", text);
@@ -131,19 +131,10 @@ describe("정책자금 검사 글", () => {
     else expect(okAnswers(f).rows?.loans[0].borrowedAt).toBe(expected);
   });
 
-  it("아직 오지 않은 달은 따로 알린다", () => {
+  it("앞으로의 달도 받는다 — 승인 시안은 년 1900~2099·월 1~12만 본다", () => {
     const early = new Date("2026-11-30T01:00:00.000Z");
-    const f = setRowText(addRow(withLoans(), LOANS), LOANS, 0, "borrowedAt", "2026-12");
-    expect(answersFromForm(POLICY, f, early)).toEqual({
-      ok: false,
-      fieldErrors: [{ field: "loans.0.borrowedAt", message: "이번 달까지만 적을 수 있습니다." }],
-    });
-  });
-
-  it("한국 시간으로 달이 바뀌면 그 달을 받는다", () => {
-    const newYear = new Date("2026-12-31T15:30:00.000Z");
     const f = setRowText(addRow(withLoans(), LOANS), LOANS, 0, "borrowedAt", "2027-1");
-    const r = answersFromForm(POLICY, f, newYear);
+    const r = answersFromForm(POLICY, f, early);
     expect(r.ok && r.answers.rows?.loans[0].borrowedAt).toBe("2027-01");
   });
 
