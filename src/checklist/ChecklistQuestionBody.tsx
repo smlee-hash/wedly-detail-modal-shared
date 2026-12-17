@@ -219,7 +219,7 @@ export function ChecklistQuestionBlock({ q, ctx, followUps = [] }: { q: Checklis
   const errId = `${ctx.uid}-${q.id}-err`;
   const errText = questionError(q, ctx.byField);
   const { styles } = ctx;
-  // 한 칸짜리 답(예·아니오, 숫자)은 큰 창에서 질문 글 오른쪽 한 줄에 놓는다. 오류와 이어지는 질문은 그 아래에 들여 쓴다.
+  // 한 칸짜리 답(예·아니오, 숫자)은 큰 창에서 질문 글 오른쪽 한 줄에 놓는다. 오류는 그 답 칸 바로 아래, 이어지는 질문은 줄 아래에 들여 쓴다.
   const inline = styles.inline && (q.type === "one" || q.type === "int") && q.cells.length === 1;
   const title = (
     <div className={inline ? `${styles.qTitle} ${styles.qLineTitle}` : styles.qTitle}>
@@ -230,21 +230,16 @@ export function ChecklistQuestionBlock({ q, ctx, followUps = [] }: { q: Checklis
     </div>
   );
   const answer = <QuestionAnswer q={q} ctx={ctx} errId={errId} bad={!!errText} />;
-  const tail = (
-    <>
-      <FieldError id={errId} text={errText} className={styles.err} />
-      {followUps.map((w) => (
-        <FollowUp key={w.id} q={w} ctx={ctx} />
-      ))}
-    </>
-  );
+  const error = <FieldError id={errId} text={errText} className={styles.err} />;
+  const follows = followUps.map((w) => <FollowUp key={w.id} q={w} ctx={ctx} />);
   if (!inline) {
     return (
       <div role="group" aria-labelledby={sayId} className={styles.question}>
         {title}
         <div className={styles.qBody}>
           {answer}
-          {tail}
+          {error}
+          {follows}
         </div>
       </div>
     );
@@ -253,9 +248,12 @@ export function ChecklistQuestionBlock({ q, ctx, followUps = [] }: { q: Checklis
     <div role="group" aria-labelledby={sayId} className={styles.question}>
       <div className={styles.qLine}>
         {title}
-        <div className={styles.qAnswer}>{answer}</div>
+        <div className={styles.qAnswer}>
+          {answer}
+          {error}
+        </div>
       </div>
-      {(errText || followUps.length > 0) && <div className={styles.qBody}>{tail}</div>}
+      {follows.length > 0 && <div className={styles.qBody}>{follows}</div>}
     </div>
   );
 }
