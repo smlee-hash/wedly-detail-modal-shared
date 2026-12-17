@@ -1,5 +1,5 @@
 // 체크리스트 창의 크기별 클래스 묶음(노션 NO.1003).
-// normal 은 기업인증 창의 지금 클래스를 그대로 옮겼고, large 는 승인 시안의 .big 값과 @media (max-width:680px) 값이다.
+// normal 은 기업인증 창의 지금 클래스를 그대로 옮겼고, large 는 승인 시안의 .big 값과 @media (max-width:680px) 값이다. Tailwind 4 의 max-[680px] 은 「680px 미만」이라 큰 창은 max-[681px] 로 680px 까지 좁은 모양이 되게 한다.
 // 색은 WEDLY 토큰만 쓴다. 글자 층은 토큰(text-wedly-*)이 있는 크기만 토큰으로 쓰고, 토큰이 없는 14px 은 지금 값 그대로 둔다.
 
 export type PanelSize = "normal" | "large";
@@ -152,7 +152,7 @@ const NORMAL: PanelStyles = {
 };
 
 const LARGE: PanelStyles = {
-  overlay: "fixed inset-0 z-[120] flex items-center justify-center bg-black/45 p-5 max-[680px]:p-2.5",
+  overlay: "fixed inset-0 z-[120] flex items-center justify-center bg-black/45 p-5 max-[681px]:p-2.5",
   dialog:
     "w-full max-w-[900px] max-h-[92dvh] flex flex-col overflow-hidden rounded-wedly-card border border-wedly-bd bg-white shadow-wedly-overlay animate-modal-in focus:outline-none",
   head: "px-6 py-4 border-b border-wedly-bd bg-white flex items-center justify-between gap-3 shrink-0",
@@ -163,32 +163,32 @@ const LARGE: PanelStyles = {
   photoBtn:
     "inline-flex items-center justify-center gap-1.5 rounded-[10px] border border-wedly-bd-blue bg-wedly-bg-blue/25 px-[18px] py-2 min-h-[40px] text-wedly-section font-semibold text-wedly-accent-ink transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent/30",
   sheetBtn: `${LARGE_BTN} font-medium bg-white text-wedly-t2 border border-wedly-bd hover:bg-wedly-bg-gray gap-1.5`,
-  menuAnchor: "relative max-[680px]:static",
-  menu: "absolute left-0 top-full mt-1.5 max-[680px]:left-auto max-[680px]:right-[14px] max-[680px]:top-[58px] max-[680px]:mt-0 z-20 w-[200px] rounded-xl border border-wedly-bd bg-white p-1.5 shadow-wedly-overlay",
+  menuAnchor: "relative max-[681px]:static",
+  menu: "absolute left-0 top-full mt-1.5 max-[681px]:left-auto max-[681px]:right-[14px] max-[681px]:top-[58px] max-[681px]:mt-0 z-20 w-[200px] rounded-xl border border-wedly-bd bg-white p-1.5 shadow-wedly-overlay",
   menuItem:
     "w-full flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-wedly-section font-semibold text-wedly-navy hover:bg-wedly-bg-blue/40 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent/30",
   menuNote: null,
-  body: "flex-1 overflow-y-auto px-6 py-5 max-[680px]:p-3 grid gap-[18px] min-w-0 content-start auto-rows-max",
+  body: "flex-1 overflow-y-auto px-6 py-5 max-[681px]:p-3 grid gap-[18px] min-w-0 content-start auto-rows-max",
   groups: "grid gap-[18px] min-w-0",
   group: "rounded-xl border border-wedly-bd overflow-hidden min-w-0",
   groupHead: "px-5 py-3 bg-wedly-bg-blue/60 border-b border-wedly-bd flex items-center gap-2 flex-wrap",
-  question: "p-5 max-[680px]:px-3.5 max-[680px]:py-4 grid gap-3.5 min-w-0",
+  question: "p-5 max-[681px]:px-3.5 max-[681px]:py-4 grid gap-3.5 min-w-0",
   qTitle: "flex items-start gap-3 min-w-0",
   qNo: "w-[26px] h-[26px] rounded-full bg-wedly-navy text-white text-wedly-section font-semibold inline-flex items-center justify-center shrink-0",
   qSay: "m-0 text-wedly-page leading-[26px] font-semibold text-wedly-t1 break-keep break-words min-w-0",
-  qBody: "pl-[38px] max-[680px]:pl-0 min-w-0 grid gap-3.5 auto-rows-max",
+  qBody: "pl-[38px] max-[681px]:pl-0 min-w-0 grid gap-3.5 auto-rows-max",
   inline: true,
   qLine: "flex flex-wrap items-center justify-between gap-x-6 gap-y-3 min-w-0",
-  qLineTitle: "flex-[1_1_320px] max-[680px]:flex-[1_1_100%] min-w-0",
-  qAnswer: "flex-none max-[680px]:flex-[1_1_100%] max-[680px]:min-w-0 [&_input]:w-[104px] [&>[role=alert]]:mt-1.5",
+  qLineTitle: "flex-[1_1_320px] max-[681px]:flex-[1_1_100%] min-w-0",
+  qAnswer: "flex-none max-[681px]:flex-[1_1_100%] max-[681px]:min-w-0 [&_input]:w-[104px] [&>[role=alert]]:mt-1.5",
   follow: "grid gap-3.5 min-w-0 auto-rows-max",
   followMany: "grid gap-2 min-w-0 auto-rows-max",
   followSay: "m-0 text-wedly-section font-semibold text-wedly-t1",
   err: "text-wedly-sub text-wedly-red-ink",
   chips: "flex flex-wrap gap-2",
-  qChips: "flex flex-wrap gap-2 max-[680px]:grid max-[680px]:grid-cols-2 [&>button]:min-w-[92px]",
-  chipOn: `min-h-[44px] px-5 max-[680px]:px-4 py-2 rounded-[10px] border text-wedly-section ${CHIP_FOCUS} bg-wedly-accent border-wedly-accent text-white font-semibold`,
-  chipOff: `min-h-[44px] px-5 max-[680px]:px-4 py-2 rounded-[10px] border text-wedly-section ${CHIP_FOCUS} bg-white border-wedly-bd text-wedly-t1 hover:bg-wedly-bg-blue/40`,
+  qChips: "flex flex-wrap gap-2 max-[681px]:grid max-[681px]:grid-cols-2 [&>button]:min-w-[92px]",
+  chipOn: `min-h-[44px] px-5 max-[681px]:px-4 py-2 rounded-[10px] border text-wedly-section ${CHIP_FOCUS} bg-wedly-accent border-wedly-accent text-white font-semibold`,
+  chipOff: `min-h-[44px] px-5 max-[681px]:px-4 py-2 rounded-[10px] border text-wedly-section ${CHIP_FOCUS} bg-white border-wedly-bd text-wedly-t1 hover:bg-wedly-bg-blue/40`,
   manyFlex: "flex flex-wrap gap-2",
   manyGrid: "grid grid-cols-2 sm:grid-cols-3 gap-2",
   check: `flex items-center ${LARGE_CHECK}`,
@@ -204,7 +204,7 @@ const LARGE: PanelStyles = {
   row: "rounded-xl border border-wedly-bd overflow-hidden",
   rowHead: "flex justify-between items-center pl-[18px] pr-3 py-2.5 bg-wedly-bg-gray/55 border-b border-wedly-bd text-wedly-section font-bold text-wedly-navy",
   rowDel: `rounded-md px-3 py-1 min-h-[32px] text-wedly-sub text-wedly-t2 hover:bg-wedly-bg-red hover:text-wedly-red-ink ${FOCUS_BTN}`,
-  rowFields: "grid grid-cols-2 max-[680px]:grid-cols-1 gap-x-6 gap-y-5 p-[18px] max-[680px]:p-3.5",
+  rowFields: "grid grid-cols-2 max-[681px]:grid-cols-1 gap-x-6 gap-y-5 p-[18px] max-[681px]:p-3.5",
   rowField: "grid gap-2 content-start min-w-0",
   rowFieldTitle: "text-wedly-section font-semibold text-wedly-t1",
   addBtn: `${LARGE_BTN} font-semibold justify-self-start bg-white border border-dashed border-wedly-bd-blue text-wedly-accent-ink hover:bg-wedly-bg-gray`,

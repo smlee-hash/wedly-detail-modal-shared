@@ -81,7 +81,7 @@ function iconTone(state: ChecklistBarState): string {
 }
 
 function subTone(state: ChecklistBarState, reportFailed: boolean): string {
-  if (state === "new") return "text-white max-[680px]:hidden";
+  if (state === "new") return "text-white max-[681px]:hidden";
   if (state === "saved") return reportFailed ? "text-wedly-red-ink font-medium" : "text-wedly-t2";
   if (state === "failed" || state === "forbidden") return "text-wedly-red-ink font-medium";
   return "text-wedly-t2";
@@ -99,7 +99,7 @@ export function ChecklistBar({ config, state, subText, reportFailed, second, tri
       disabled={disabled}
       aria-haspopup={isNew || isSaved ? "dialog" : undefined}
       className={[
-        "grow w-full min-w-0 min-h-[76px] max-[680px]:min-h-[72px] px-6 py-3.5 max-[680px]:px-3.5 max-[680px]:py-3 flex items-center justify-between gap-3.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset",
+        "grow w-full min-w-0 min-h-[76px] max-[681px]:min-h-[72px] px-6 py-3.5 max-[681px]:px-3.5 max-[681px]:py-3 flex items-center justify-between gap-3.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset",
         barTone(state, config.tone, second),
       ].join(" ")}
     >
