@@ -75,7 +75,7 @@ function barTone(state: ChecklistBarState, tone: ChecklistKindConfig["tone"], se
 
 function iconTone(state: ChecklistBarState): string {
   if (state === "new") return "bg-white/20 text-white";
-  if (state === "saved") return "bg-wedly-bg-green/75 text-wedly-green-ink";
+  if (state === "saved") return "bg-wedly-bg-green/65 text-wedly-green-ink";
   if (state === "failed" || state === "forbidden") return "bg-wedly-bg-red text-wedly-red-ink";
   return "bg-wedly-bd/60 text-wedly-t2";
 }
@@ -114,7 +114,7 @@ export function ChecklistBar({ config, state, subText, reportFailed, second, tri
               <span className="rounded-full bg-wedly-bg-yellow text-wedly-t1 px-2 py-0.5 text-wedly-hint font-bold whitespace-nowrap">미작성</span>
             )}
             {isSaved && (
-              <span className="rounded-full bg-wedly-bg-green/80 text-wedly-green-ink px-2 py-0.5 text-wedly-hint font-bold whitespace-nowrap">
+              <span className="rounded-full bg-wedly-bg-green/75 text-wedly-green-ink px-2 py-0.5 text-wedly-hint font-bold whitespace-nowrap">
                 작성 완료
               </span>
             )}

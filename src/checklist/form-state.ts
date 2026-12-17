@@ -361,7 +361,7 @@ export function answersFromForm(spec: ChecklistSpec, form: ChecklistForm, now: D
         errors.push({ field: q.id, message: "서로 함께 고를 수 없는 답이 선택돼 있습니다." });
       }
     } else if (isRowsQuestion(q)) {
-      const stored = storedRowsFromForm(q, form.rows?.[q.list], today);
+      const stored = storedRowsFromForm(q, form.rows?.[q.list]);
       rows[q.list] = stored.rows;
       errors.push(...stored.errors);
     }
