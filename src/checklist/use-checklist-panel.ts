@@ -26,7 +26,7 @@ import {
   summaryLine,
   type ChecklistForm,
 } from "./form-state";
-import { dropBlankRows } from "./rows";
+import { dropBlankRows, screenRowErrors } from "./rows";
 import { changedShared } from "./shared-cells";
 
 export type PanelMsg = { kind: "ok" | "no" | "info"; text: string } | null;
@@ -324,7 +324,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
 
   const resetErrs = useCallback(() => setErrs(NO_ERRS), []);
 
-  /** 저장·PDF 전 화면 검사 — 통과하면 빈 줄을 폼에서 먼저 지워 서버 오류의 줄 번호가 화면 줄과 맞게 한다. */
+  /** 저장·PDF 전 화면 검사 — 통과하면 빈 줄을 폼에서 먼저 지워 서버 오류의 줄 번호가 화면 줄과 맞게 한다(빈 줄을 남기는 질문은 screenRowErrors 가 맞춘다). */
   function check() {
     if (!spec || !form) return null;
     const checked = answersFromForm(spec, form);
@@ -419,7 +419,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
         setMsg({ kind: "no", text: CONFLICT_TEXT });
         return;
       }
-      const map = fieldErrorMap(r.fieldErrors, spec);
+      const map = fieldErrorMap(screenRowErrors(spec, form, r.fieldErrors), spec);
       setErrs(map);
       setMsg({ kind: "no", text: Object.keys(map.byField).length > 0 ? fixText(map) : errorText(r) });
     } finally {
@@ -440,7 +440,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
       const r = await client.fetchChecklistSheet(row, payloadAnswers, companyName, mode === "print" ? "png" : "pdf");
       if (!r.ok) {
         if (session.current !== mine) return;
-        const map = fieldErrorMap(r.fieldErrors, spec);
+        const map = fieldErrorMap(screenRowErrors(spec, form, r.fieldErrors), spec);
         setErrs(map);
         setMsg({ kind: "no", text: Object.keys(map.byField).length > 0 ? fixText(map) : r.message });
         return;

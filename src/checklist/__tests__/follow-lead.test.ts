@@ -13,25 +13,25 @@ import {
 } from "../form-state";
 import { afterAnswer } from "../follow";
 import type { ChecklistAnswers, ChecklistSaved, ChecklistShared } from "../types";
-import { CERT, NOW, POLICY, policyAnswers, questionOf } from "./specs";
+import { CERT, NOW, POLICY_V1, policyAnswersV1, questionOf } from "./specs";
 
-const ARREARS = questionOf(POLICY, "arrears");
-const KIND = questionOf(POLICY, "arrearsKind");
-const HAS = questionOf(POLICY, "hasLoan");
+const ARREARS = questionOf(POLICY_V1, "arrears");
+const KIND = questionOf(POLICY_V1, "arrearsKind");
+const HAS = questionOf(POLICY_V1, "hasLoan");
 const [A_YES, A_NO] = ARREARS.options!;
 const [NATIONAL, LOCAL, SOCIAL] = KIND.options!;
 const CELLS = ["arrears.has", "arrears.nationalTax", "arrears.localTax", "arrears.socialIns"];
 const AT = "2026-12-17T01:00:00.000Z";
 
-const blank = () => formFromAnswers(POLICY, null, NOW);
+const blank = () => formFromAnswers(POLICY_V1, null, NOW);
 const withValues = (over: Record<string, string | null>): ChecklistForm => ({ ...blank(), values: { ...blank().values, ...over } });
 const vals = (f: ChecklistForm) => CELLS.map((id) => f.values[id]);
 /** 화면과 같은 길 — 단추를 누른 뒤 afterAnswer. */
-const press = (f: ChecklistForm, opt = A_YES) => afterAnswer(POLICY, pickOne(f, ARREARS, opt), ARREARS);
-const tick = (f: ChecklistForm, opt = NATIONAL) => afterAnswer(POLICY, toggleMany(f, KIND, opt), KIND);
+const press = (f: ChecklistForm, opt = A_YES) => afterAnswer(POLICY_V1, pickOne(f, ARREARS, opt), ARREARS);
+const tick = (f: ChecklistForm, opt = NATIONAL) => afterAnswer(POLICY_V1, toggleMany(f, KIND, opt), KIND);
 
 function saved(f: ChecklistForm): ChecklistAnswers {
-  const r = answersFromForm(POLICY, f, NOW);
+  const r = answersFromForm(POLICY_V1, f, NOW);
   if (!r.ok) throw new Error(JSON.stringify(r.fieldErrors));
   return r.answers;
 }
@@ -99,7 +99,7 @@ describe("이어지는 여러 개 고르기(keepOthers) — 켜고 꺼도 다른
   });
 
   it("keepOthers 가 없는 질문에서는 전과 같이 다른 칸을 비운다", () => {
-    const old = JSON.parse(JSON.stringify(POLICY)) as typeof POLICY;
+    const old = JSON.parse(JSON.stringify(POLICY_V1)) as typeof POLICY_V1;
     delete questionOf(old, "arrearsKind").keepOthers;
     const oldKind = questionOf(old, "arrearsKind");
     const f0 = { ...blank(), values: { ...blank().values, "arrears.has": "yes", "arrears.localTax": "no" } };
@@ -138,11 +138,11 @@ describe("저장 — 숨은 질문의 칸을 지우지 않고, 앞 질문이 「
     let f = tick(tick(press(withValues({ "arrears.socialIns": "no" })), LOCAL), NATIONAL);
     f = pickOne(f, ARREARS, A_YES);
     expect(f.values["arrears.has"]).toBeNull();
-    f = afterAnswer(POLICY, f, ARREARS);
+    f = afterAnswer(POLICY_V1, f, ARREARS);
     expect(vals(f)).toEqual([null, "yes", "yes", "no"]);
     expect(CELLS.map((id) => saved(f).values[id])).toEqual([null, "yes", "yes", "no"]);
     expect(vals(press(f))).toEqual(["yes", "yes", "yes", "no"]);
-    const unk = afterAnswer(POLICY, pickOne(press(withValues({ "arrears.localTax": "unknown" })), ARREARS, A_YES), ARREARS);
+    const unk = afterAnswer(POLICY_V1, pickOne(press(withValues({ "arrears.localTax": "unknown" })), ARREARS, A_YES), ARREARS);
     expect(vals(unk)).toEqual([null, null, "unknown", null]);
   });
 
@@ -161,7 +161,7 @@ describe("저장 — 숨은 질문의 칸을 지우지 않고, 앞 질문이 「
 
   it("「없음」(alone)이 같은 칸에 「아니오」를 적는 질문지에서도 숨은 질문의 「아니오」는 저장에서 지워지지 않는다", () => {
     // 이어지는 질문에 「없음」(alone)이 있는 모양 — 「예」로 치는 값은 보통 선택지가 적는 값뿐이다
-    const spec = JSON.parse(JSON.stringify(POLICY)) as typeof POLICY;
+    const spec = JSON.parse(JSON.stringify(POLICY_V1)) as typeof POLICY_V1;
     const kind = spec.groups.flatMap((g) => g.questions).find((q) => q.id === "arrearsKind")!;
     kind.options = [
       ...kind.options!,
@@ -176,32 +176,32 @@ describe("저장 — 숨은 질문의 칸을 지우지 않고, 앞 질문이 「
   it("저장한 답을 폼으로 되돌려 다시 꺼내면 같은 답이고, 지금 폼과도 같은 답이다", () => {
     const f = press(tick(press(blank())), A_NO);
     const a = saved(f);
-    expect(saved(formFromAnswers(POLICY, a, NOW))).toEqual(a);
+    expect(saved(formFromAnswers(POLICY_V1, a, NOW))).toEqual(a);
     const stale = withValues({ "arrears.localTax": "yes", "arrears.socialIns": "no" });
-    expect(saved(formFromAnswers(POLICY, saved(stale), NOW))).toEqual(saved(stale));
+    expect(saved(formFromAnswers(POLICY_V1, saved(stale), NOW))).toEqual(saved(stale));
   });
 });
 
 describe("함께 받는 값(alsoAccept)과 다른 질문이 적는 값은 받는다", () => {
   it("기업인증의 「모름」이 적힌 답도 지우지 않는다", () => {
-    const f = formFromAnswers(POLICY, policyAnswers({ values: { "arrears.localTax": "unknown", "arrears.socialIns": "no" } }), NOW);
+    const f = formFromAnswers(POLICY_V1, policyAnswersV1({ values: { "arrears.localTax": "unknown", "arrears.socialIns": "no" } }), NOW);
     expect(vals(f)).toEqual([null, null, "unknown", "no"]);
     expect(isOptionSelected(LOCAL, f)).toBe(false);
-    expect(answersFromForm(POLICY, f, NOW).ok).toBe(true);
+    expect(answersFromForm(POLICY_V1, f, NOW).ok).toBe(true);
   });
 
   it("다른 질문(「아니오」)이 적는 「아니오」도 받는다", () => {
-    const f = formFromAnswers(POLICY, policyAnswers({ values: { "arrears.nationalTax": "no" } }), NOW);
+    const f = formFromAnswers(POLICY_V1, policyAnswersV1({ values: { "arrears.nationalTax": "no" } }), NOW);
     expect(f.values["arrears.nationalTax"]).toBe("no");
   });
 
   it("받지 않기로 한 글자는 비운다 — 다른 칸의 「모름」, 어디에도 없는 값", () => {
-    const f = formFromAnswers(POLICY, policyAnswers({ values: { "credit.overdue": "unknown", "arrears.localTax": "past", "loan.has": "unknown" } }), NOW);
+    const f = formFromAnswers(POLICY_V1, policyAnswersV1({ values: { "credit.overdue": "unknown", "arrears.localTax": "past", "loan.has": "unknown" } }), NOW);
     expect([f.values["credit.overdue"], f.values["arrears.localTax"], f.values["loan.has"]]).toEqual([null, null, null]);
   });
 
   it("함께 쓰는 칸에서 오는 「모름」도 덮는다", () => {
-    const f = applySharedValues(POLICY, blank(), { values: { "arrears.localTax": "unknown" }, at: AT });
+    const f = applySharedValues(POLICY_V1, blank(), { values: { "arrears.localTax": "unknown" }, at: AT });
     expect(f.values["arrears.localTax"]).toBe("unknown");
   });
 });
@@ -210,42 +210,42 @@ describe("함께 쓰는 칸이 바뀌면 앞 질문 답을 맞춘다 — 값이 
   const shared = (values: Record<string, string | null>) => ({ values, at: AT });
 
   it("4대보험료가 「예」로 오면 앞 질문이 「예」가 되고 그 칸이 켜진다", () => {
-    const f = applySharedValues(POLICY, blank(), shared({ "arrears.socialIns": "yes", "arrears.localTax": null }));
+    const f = applySharedValues(POLICY_V1, blank(), shared({ "arrears.socialIns": "yes", "arrears.localTax": null }));
     expect(vals(f)).toEqual(["yes", null, null, "yes"]);
     expect(isOptionSelected(SOCIAL, f)).toBe(true);
   });
 
   it("「아니오」 세 칸이 모두 채워지면 앞 질문이 「아니오」가 된다", () => {
-    const f = applySharedValues(POLICY, withValues({ "arrears.nationalTax": "no" }), shared({ "arrears.localTax": "no", "arrears.socialIns": "no" }));
+    const f = applySharedValues(POLICY_V1, withValues({ "arrears.nationalTax": "no" }), shared({ "arrears.localTax": "no", "arrears.socialIns": "no" }));
     expect(vals(f)).toEqual(["no", "no", "no", "no"]);
     expect(isOptionSelected(A_NO, f)).toBe(true);
   });
 
   it("국세가 비어 있으면 지방세·4대보험료가 「아니오」여도 앞 질문은 「아니오」가 되지 않고 비어 있다", () => {
-    const f = applySharedValues(POLICY, withValues({ "arrears.has": "yes" }), shared({ "arrears.localTax": "no", "arrears.socialIns": "no" }));
+    const f = applySharedValues(POLICY_V1, withValues({ "arrears.has": "yes" }), shared({ "arrears.localTax": "no", "arrears.socialIns": "no" }));
     expect(vals(f)).toEqual([null, null, "no", "no"]);
   });
 
   it("「아니오」였던 답에 지방세 「예」가 오면 앞 질문이 「예」로 바뀐다", () => {
-    const f = applySharedValues(POLICY, pickOne(blank(), ARREARS, A_NO), shared({ "arrears.localTax": "yes" }));
+    const f = applySharedValues(POLICY_V1, pickOne(blank(), ARREARS, A_NO), shared({ "arrears.localTax": "yes" }));
     expect(vals(f)).toEqual(["yes", "no", "yes", "no"]);
   });
 
   it("지방세 「예」가 「아니오」로 돌아와도 같은 규칙이다 — 켜진 칸이 없고 세 칸이 모두 「아니오」면 「아니오」", () => {
     const base = withValues({ "arrears.has": "yes", "arrears.nationalTax": "no", "arrears.localTax": "yes", "arrears.socialIns": "no" });
-    expect(applySharedValues(POLICY, base, shared({ "arrears.localTax": "no" })).values["arrears.has"]).toBe("no");
+    expect(applySharedValues(POLICY_V1, base, shared({ "arrears.localTax": "no" })).values["arrears.has"]).toBe("no");
   });
 
   it("바뀐 칸이 없으면 같은 폼이다 — 사용자가 눌러 둔 「예」를 건드리지 않는다", () => {
     const f = press(withValues({ "arrears.socialIns": "no" }));
     expect(f.values["arrears.has"]).toBe("yes");
-    const same = applySharedValues(POLICY, f, shared({ "arrears.socialIns": "no" }));
+    const same = applySharedValues(POLICY_V1, f, shared({ "arrears.socialIns": "no" }));
     expect(same).toBe(f);
   });
 
   it("이어지는 질문과 상관없는 칸만 바뀌면 앞 질문 답은 그대로다", () => {
     const f = press(blank());
-    const out = applySharedValues(POLICY, f, shared({ "loan.has": "no" }));
+    const out = applySharedValues(POLICY_V1, f, shared({ "loan.has": "no" }));
     expect(out.values["loan.has"]).toBe("no");
     expect(out.values["arrears.has"]).toBe("yes");
   });
@@ -263,7 +263,7 @@ describe("저장 기록을 다시 열 때 — 서버가 덮어 준 함께 쓰는
     const answers = saved(f);
     const record = { answers: { ...answers, values: { ...answers.values, ...(over ?? {}) } }, savedAt: AT, savedBy: "가짜영업" } as ChecklistSaved;
     const shared: ChecklistShared | null = over ? { values: over, at: AT } : null;
-    return formForServer(POLICY, record, shared, NOW);
+    return formForServer(POLICY_V1, record, shared, NOW);
   }
 
   it("「아니오」로 저장한 뒤 기업인증이 4대보험료 「예」를 적으면 「예」로 열리고, 그대로 저장해도 그 답이 남는다", () => {
@@ -297,34 +297,34 @@ describe("저장 기록을 다시 열 때 — 서버가 덮어 준 함께 쓰는
   });
 
   it("저장 기록이 없으면 함께 쓰는 칸만 골라 둔다", () => {
-    expect(vals(formForServer(POLICY, null, { values: { "arrears.localTax": "yes" }, at: AT }, NOW))).toEqual(["yes", null, "yes", null]);
-    expect(formForServer(POLICY, null, null, NOW)).toEqual(blank());
+    expect(vals(formForServer(POLICY_V1, null, { values: { "arrears.localTax": "yes" }, at: AT }, NOW))).toEqual(["yes", null, "yes", null]);
+    expect(formForServer(POLICY_V1, null, null, NOW)).toEqual(blank());
   });
 });
 
 describe("사진·파일로 채우기는 서버가 준 앞 질문 답을 그대로 쓴다", () => {
   it("파일이 「예」와 켠 칸을 함께 주면 그대로 들어가 저장된다", () => {
-    const file = policyAnswers({ values: { "arrears.has": "yes", "arrears.socialIns": "yes", "arrears.nationalTax": "no" } });
-    const after = mergeAnswersIntoForm(POLICY, withValues({ "arrears.has": "no" }), file, NOW);
+    const file = policyAnswersV1({ values: { "arrears.has": "yes", "arrears.socialIns": "yes", "arrears.nationalTax": "no" } });
+    const after = mergeAnswersIntoForm(POLICY_V1, withValues({ "arrears.has": "no" }), file, NOW);
     // 앞 질문 · 이어지는 질문 모두 파일 것으로 바뀐다(질문 단위)
     expect(vals(after)).toEqual(["yes", "no", null, "yes"]);
     expect(CELLS.map((id) => saved(after).values[id])).toEqual(["yes", "no", null, "yes"]);
   });
 
   it("「아니오」를 고른 폼에 파일이 「예」만 주면 「아니오」가 함께 적은 세 칸은 비운다", () => {
-    const after = mergeAnswersIntoForm(POLICY, pickOne(blank(), ARREARS, A_NO), policyAnswers({ values: { "arrears.has": "yes" } }), NOW);
+    const after = mergeAnswersIntoForm(POLICY_V1, pickOne(blank(), ARREARS, A_NO), policyAnswersV1({ values: { "arrears.has": "yes" } }), NOW);
     expect(vals(after)).toEqual(["yes", null, null, null]);
   });
 
   it("「예」와 고른 칸이 있는 폼에 파일이 같은 「예」만 주면 고른 칸을 지우지 않는다", () => {
     const before = tick(press(blank()), LOCAL);
-    const after = mergeAnswersIntoForm(POLICY, before, policyAnswers({ values: { "arrears.has": "yes" } }), NOW);
+    const after = mergeAnswersIntoForm(POLICY_V1, before, policyAnswersV1({ values: { "arrears.has": "yes" } }), NOW);
     expect(vals(after)).toEqual(["yes", null, "yes", null]);
   });
 
   it("파일이 줄만 주고 앞 질문 답을 안 주면 줄은 숨은 채로 남는다", () => {
-    const file = policyAnswers({ rows: { loans: [{ place: "bank", borrowed: 100, left: 50, borrowedAt: "2024" }] } });
-    const after = mergeAnswersIntoForm(POLICY, blank(), file, NOW);
+    const file = policyAnswersV1({ rows: { loans: [{ place: "bank", borrowed: 100, left: 50, borrowedAt: "2024" }] } });
+    const after = mergeAnswersIntoForm(POLICY_V1, blank(), file, NOW);
     expect(after.rows?.loans).toHaveLength(1);
     expect(after.values[HAS.cells[0]]).toBeNull();
     expect(saved(after).rows).toEqual({ loans: [] });

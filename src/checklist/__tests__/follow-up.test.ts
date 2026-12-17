@@ -14,24 +14,24 @@ import {
 import { afterAnswer } from "../follow";
 import { addRow, dropBlankRows, isQuestionShown, pickRowOption, removeRow, setRowText } from "../rows";
 import type { ChecklistAnswers } from "../types";
-import { LOAN, NOW, POLICY, policyAnswers, questionOf } from "./specs";
+import { LOAN_V1, NOW, POLICY_V1, policyAnswersV1, questionOf } from "./specs";
 
-const HAS = questionOf(POLICY, "hasLoan");
-const LOANS = questionOf(POLICY, "loans");
-const OVERDUE = questionOf(POLICY, "overdue");
-const KIND = questionOf(POLICY, "arrearsKind");
+const HAS = questionOf(POLICY_V1, "hasLoan");
+const LOANS = questionOf(POLICY_V1, "loans");
+const OVERDUE = questionOf(POLICY_V1, "overdue");
+const KIND = questionOf(POLICY_V1, "arrearsKind");
 const [YES, NO] = HAS.options!;
 const BLANK_ROW = { place: "", borrowed: "", left: "", borrowedAt: "" };
 const FILLED_ROW = { place: "bank", borrowed: null, left: 3000, borrowedAt: null };
 
-const blankForm = () => formFromAnswers(POLICY, null, NOW);
+const blankForm = () => formFromAnswers(POLICY_V1, null, NOW);
 
 /** 「예」를 누른 폼 — 화면과 같은 길(pickOne 뒤 afterAnswer)로 만든다. */
-const pressYes = (f: ChecklistForm) => afterAnswer(POLICY, pickOne(f, HAS, YES), HAS);
-const pressNo = (f: ChecklistForm) => afterAnswer(POLICY, pickOne(f, HAS, NO), HAS);
+const pressYes = (f: ChecklistForm) => afterAnswer(POLICY_V1, pickOne(f, HAS, YES), HAS);
+const pressNo = (f: ChecklistForm) => afterAnswer(POLICY_V1, pickOne(f, HAS, NO), HAS);
 
 function okAnswers(f: ChecklistForm): ChecklistAnswers {
-  const r = answersFromForm(POLICY, f, NOW);
+  const r = answersFromForm(POLICY_V1, f, NOW);
   if (!r.ok) throw new Error(JSON.stringify(r.fieldErrors));
   return r.answers;
 }
@@ -62,19 +62,19 @@ describe("이어지는 질문 — 줄 열기", () => {
   });
 
   it("「예」를 눌러 끄면(아무 답도 아님) 줄을 열지 않는다", () => {
-    const f = afterAnswer(POLICY, pickOne(pickOne(blankForm(), HAS, YES), HAS, YES), HAS);
+    const f = afterAnswer(POLICY_V1, pickOne(pickOne(blankForm(), HAS, YES), HAS, YES), HAS);
     expect(f.values["loan.has"]).toBeNull();
     expect(f.rows?.loans).toEqual([]);
   });
 
   it("다른 질문의 답을 고르는 일은 줄을 건드리지 않는다", () => {
-    const f = afterAnswer(POLICY, pickOne(blankForm(), OVERDUE, OVERDUE.options![0]), OVERDUE);
+    const f = afterAnswer(POLICY_V1, pickOne(blankForm(), OVERDUE, OVERDUE.options![0]), OVERDUE);
     expect(f.rows?.loans).toEqual([]);
   });
 
   it("앞 질문 답이 바뀌지 않았다면 afterAnswer 는 같은 폼을 돌려준다", () => {
     const f = blankForm();
-    expect(afterAnswer(POLICY, f, OVERDUE)).toBe(f);
+    expect(afterAnswer(POLICY_V1, f, OVERDUE)).toBe(f);
   });
 });
 
@@ -107,26 +107,26 @@ describe("이어지는 질문 — 숨은 줄은 화면에만 남고 답에는 �
 
   it("숨은 줄의 칸 오류는 저장을 막지 않고, 보이면 오류가 난다", () => {
     const bad = setRowText(filled(), LOANS, 0, "borrowedAt", "23-5");
-    const r = answersFromForm(POLICY, bad, NOW);
+    const r = answersFromForm(POLICY_V1, bad, NOW);
     expect(r.ok ? [] : r.fieldErrors.map((e) => e.field)).toEqual(["loans.0.borrowedAt"]);
     const hidden = pressNo(bad);
-    expect(answersFromForm(POLICY, hidden, NOW).ok).toBe(true);
+    expect(answersFromForm(POLICY_V1, hidden, NOW).ok).toBe(true);
     // 숨은 줄에 범위를 넘는 숫자 오류가 있어도 같다
     const bigLeft = setRowText(hidden, LOANS, 0, "left", "999999999");
-    expect(answersFromForm(POLICY, bigLeft, NOW).ok).toBe(true);
+    expect(answersFromForm(POLICY_V1, bigLeft, NOW).ok).toBe(true);
   });
 
   it("줄 목록 전체에 걸린 오류(loans)는 그 질문에 붙는다", () => {
-    const map = fieldErrorMap([{ field: "loans", message: "대출 줄이 너무 많습니다." }], POLICY);
+    const map = fieldErrorMap([{ field: "loans", message: "대출 줄이 너무 많습니다." }], POLICY_V1);
     expect(questionError(LOANS, map.byField)).toBe("대출 줄이 너무 많습니다.");
     expect(map.general).toBe("");
   });
 
   it("빈 줄 버리기는 숨은 줄에도 같은 규칙이다 — 글자가 있는 숨은 줄은 지우지 않는다", () => {
     const hidden = pressNo(filled());
-    expect(dropBlankRows(POLICY, hidden)).toBe(hidden);
+    expect(dropBlankRows(POLICY_V1, hidden)).toBe(hidden);
     const withBlank = addRow(hidden, LOANS);
-    expect(dropBlankRows(POLICY, withBlank).rows?.loans).toHaveLength(1);
+    expect(dropBlankRows(POLICY_V1, withBlank).rows?.loans).toHaveLength(1);
   });
 
   it("줄을 모두 지운 뒤 「예」를 다시 누르면 빈 줄 하나가 다시 열린다", () => {
@@ -138,11 +138,11 @@ describe("이어지는 질문 — 숨은 줄은 화면에만 남고 답에는 �
 
 describe("이어지는 여러 개 고르기 — 보이고 숨는 때", () => {
   it("밀린 세금이 「예」일 때만 보이고, 비어 있거나 「아니오」면 숨는다", () => {
-    const ARREARS = questionOf(POLICY, "arrears");
+    const ARREARS = questionOf(POLICY_V1, "arrears");
     expect(isQuestionShown(KIND, blankForm())).toBe(false);
-    const yes = afterAnswer(POLICY, pickOne(blankForm(), ARREARS, ARREARS.options![0]), ARREARS);
+    const yes = afterAnswer(POLICY_V1, pickOne(blankForm(), ARREARS, ARREARS.options![0]), ARREARS);
     expect(isQuestionShown(KIND, yes)).toBe(true);
-    const no = afterAnswer(POLICY, pickOne(blankForm(), ARREARS, ARREARS.options![1]), ARREARS);
+    const no = afterAnswer(POLICY_V1, pickOne(blankForm(), ARREARS, ARREARS.options![1]), ARREARS);
     expect(isQuestionShown(KIND, no)).toBe(false);
   });
 });
@@ -153,13 +153,13 @@ describe("저장한 뒤에는 고친 것이 없는 상태와 모순이 없다", 
   it("「예」→「아니오」로 저장한 답을 폼으로 되돌려 다시 꺼내면 같은 답이다", () => {
     const saved = okAnswers(savedForm());
     expect(saved.rows).toEqual({ loans: [] });
-    expect(okAnswers(formFromAnswers(POLICY, saved, NOW))).toEqual(saved);
+    expect(okAnswers(formFromAnswers(POLICY_V1, saved, NOW))).toEqual(saved);
     // 숨은 줄이 남은 지금 폼과 저장본에서 만든 폼이 같은 답을 낸다 — 화면이 「저장 안 한 내용」으로 남을 까닭이 없다
-    expect(okAnswers(savedForm())).toEqual(okAnswers(formFromAnswers(POLICY, saved, NOW)));
+    expect(okAnswers(savedForm())).toEqual(okAnswers(formFromAnswers(POLICY_V1, saved, NOW)));
   });
 
   it("저장본으로 되돌리면 숨은 줄이 없는 폼이 되고, 「예」를 누르면 빈 줄 하나가 열린다", () => {
-    const reverted = formFromAnswers(POLICY, okAnswers(savedForm()), NOW);
+    const reverted = formFromAnswers(POLICY_V1, okAnswers(savedForm()), NOW);
     expect(reverted.rows?.loans).toEqual([]);
     expect(pressYes(reverted).rows?.loans).toHaveLength(1);
   });
@@ -167,7 +167,7 @@ describe("저장한 뒤에는 고친 것이 없는 상태와 모순이 없다", 
   it("임시 저장(JSON)을 거쳐도 숨은 줄·답이 달라지지 않는다", () => {
     const f = savedForm();
     const raw = JSON.parse(JSON.stringify(f)) as ChecklistForm;
-    const restored = sanitizeFormForSpec(POLICY, raw);
+    const restored = sanitizeFormForSpec(POLICY_V1, raw);
     expect(restored).toEqual(f);
     expect(okAnswers(restored)).toEqual(okAnswers(f));
   });
@@ -176,7 +176,7 @@ describe("저장한 뒤에는 고친 것이 없는 상태와 모순이 없다", 
     const f = pickRowOption(addRow(pressYes(blankForm()), LOANS), LOANS, 1, "place", "policy");
     const saved = okAnswers(f);
     expect(saved.rows?.loans).toHaveLength(1);
-    const back = formFromAnswers(POLICY, saved, NOW);
+    const back = formFromAnswers(POLICY_V1, saved, NOW);
     expect(isQuestionShown(LOANS, back)).toBe(true);
     expect(back.rows?.loans).toHaveLength(1);
     expect(okAnswers(back)).toEqual(saved);
@@ -185,8 +185,8 @@ describe("저장한 뒤에는 고친 것이 없는 상태와 모순이 없다", 
 
 describe("사진·파일로 채우기(합치기)", () => {
   it("파일에 줄이 있고 「예」도 함께 오면 합친 뒤 줄이 보이고 답에도 실린다", () => {
-    const file = policyAnswers({ values: { "loan.has": "yes" }, rows: { loans: [LOAN, { ...LOAN, place: "policy" }] } });
-    const after = mergeAnswersIntoForm(POLICY, blankForm(), file, NOW);
+    const file = policyAnswersV1({ values: { "loan.has": "yes" }, rows: { loans: [LOAN_V1, { ...LOAN_V1, place: "policy" }] } });
+    const after = mergeAnswersIntoForm(POLICY_V1, blankForm(), file, NOW);
     expect(isQuestionShown(LOANS, after)).toBe(true);
     expect(after.rows?.loans).toHaveLength(2);
     expect(okAnswers(after).rows?.loans).toEqual(file.rows!.loans);
@@ -194,15 +194,15 @@ describe("사진·파일로 채우기(합치기)", () => {
 
   it("지금 「아니오」인 폼에 「예」와 줄이 든 파일을 합치면 「예」로 바뀌어 줄이 보인다", () => {
     const before = pressNo(blankForm());
-    const file = policyAnswers({ values: { "loan.has": "yes" }, rows: { loans: [LOAN] } });
-    const after = mergeAnswersIntoForm(POLICY, before, file, NOW);
+    const file = policyAnswersV1({ values: { "loan.has": "yes" }, rows: { loans: [LOAN_V1] } });
+    const after = mergeAnswersIntoForm(POLICY_V1, before, file, NOW);
     expect(after.values["loan.has"]).toBe("yes");
-    expect(okAnswers(after).rows?.loans).toEqual([LOAN]);
+    expect(okAnswers(after).rows?.loans).toEqual([LOAN_V1]);
   });
 
   it("파일이 「아니오」만 주면 숨은 줄은 남기되 답에서는 빠진다", () => {
     const before = pressYes(pickRowOption(pressYes(blankForm()), LOANS, 0, "place", "bank"));
-    const after = mergeAnswersIntoForm(POLICY, before, policyAnswers({ values: { "loan.has": "no" } }), NOW);
+    const after = mergeAnswersIntoForm(POLICY_V1, before, policyAnswersV1({ values: { "loan.has": "no" } }), NOW);
     expect(after.values["loan.has"]).toBe("no");
     expect(okAnswers(after).rows).toEqual({ loans: [] });
   });
@@ -211,9 +211,9 @@ describe("사진·파일로 채우기(합치기)", () => {
 describe("오류 칸 붙이기", () => {
   it("줄 안의 칸 오류는 이어지는 질문(loans)에 붙는다", () => {
     const f = setRowText(pressYes(blankForm()), LOANS, 0, "borrowedAt", "23-5");
-    const r = answersFromForm(POLICY, f, NOW);
+    const r = answersFromForm(POLICY_V1, f, NOW);
     expect(r.ok).toBe(false);
-    const map = fieldErrorMap(r.ok ? [] : r.fieldErrors, POLICY);
+    const map = fieldErrorMap(r.ok ? [] : r.fieldErrors, POLICY_V1);
     expect(map.byField["loans.0.borrowedAt"]).toBe("년은 네 자리, 월은 1~12로 적어 주세요.");
     expect(map.general).toBe("");
   });
@@ -221,8 +221,8 @@ describe("오류 칸 붙이기", () => {
 
 describe("질문지 모양 — 예·아니오와 값만 받는다", () => {
   it("질문지에 들어 있는 질문과 칸 이름, 묶음 제목이 3판과 같다", () => {
-    expect(POLICY.groups[0].title).toBe("");
-    expect(POLICY.cells.map((c) => c.id)).toEqual([
+    expect(POLICY_V1.groups[0].title).toBe("");
+    expect(POLICY_V1.cells.map((c) => c.id)).toEqual([
       "loan.has",
       "credit.overdue",
       "credit.score",
@@ -238,7 +238,7 @@ describe("질문지 모양 — 예·아니오와 값만 받는다", () => {
   });
 
   it("질문 번호는 이어지는 질문이 따로 세지 않아 1·1·2·3·4·4 이다", () => {
-    expect(POLICY.groups.flatMap((g) => g.questions).map((q) => [q.id, q.no])).toEqual([
+    expect(POLICY_V1.groups.flatMap((g) => g.questions).map((q) => [q.id, q.no])).toEqual([
       ["hasLoan", 1],
       ["loans", 1],
       ["overdue", 2],
@@ -249,11 +249,11 @@ describe("질문지 모양 — 예·아니오와 값만 받는다", () => {
   });
 
   it("「모름」 선택지·「모름」 단추 글·옛 칸 이름이 질문지에 없다", () => {
-    const text = JSON.stringify(POLICY);
+    const text = JSON.stringify(POLICY_V1);
     for (const old of ["lender", "agency", "loan.cars", "overdueNow", "overduePast", "guaranteeTrouble", "\"source\"", "\"hint\"", "\"memo\"", "모름"]) {
       expect(text).not.toContain(old);
     }
-    const labels = POLICY.groups.flatMap((g) => g.questions).flatMap((q) => (q.type === "one" ? (q.options ?? []).map((o) => o.label) : []));
+    const labels = POLICY_V1.groups.flatMap((g) => g.questions).flatMap((q) => (q.type === "one" ? (q.options ?? []).map((o) => o.label) : []));
     expect(labels).toEqual(["예", "아니오", "예", "아니오", "예", "아니오"]);
   });
 });

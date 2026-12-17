@@ -122,7 +122,12 @@ function HeaderFields({ p, spec, form }: { p: PanelController; spec: ChecklistSp
   const { styles, uid, errs, busy, edit } = p;
   if (spec.header.length === 0) return null;
   return (
-    <div className={spec.header.length > 2 ? "grid gap-3 grid-cols-1 sm:grid-cols-2 md:grid-cols-4 min-w-0" : "grid gap-3 grid-cols-1 sm:grid-cols-2 min-w-0"}>
+    <div
+      className={
+        styles.headGrid ??
+        (spec.header.length > 2 ? "grid gap-3 grid-cols-1 sm:grid-cols-2 md:grid-cols-4 min-w-0" : "grid gap-3 grid-cols-1 sm:grid-cols-2 min-w-0")
+      }
+    >
       {spec.header.map((head) => {
         const id = head.id;
         const inputId = `${uid}-${id}`;
@@ -130,7 +135,7 @@ function HeaderFields({ p, spec, form }: { p: PanelController; spec: ChecklistSp
         const bad = !!errs.byField[id];
         const cls = `${styles.input} ${bad ? styles.inputBad : styles.inputOk} w-full min-w-0`;
         return (
-          <div key={id} className="grid gap-1 min-w-0 content-start">
+          <div key={id} className={styles.headField}>
             <label htmlFor={inputId} className={styles.label}>
               {head.label}
             </label>
@@ -193,7 +198,11 @@ function Groups({ p, spec, form }: { p: PanelController; spec: ChecklistSpec; fo
         <section key={group.id} className={styles.group}>
           {(group.title || group.target) && (
             <div className={styles.groupHead}>
-              {group.title && <h4 className="m-0 text-wedly-sub font-bold text-wedly-navy">{group.title}</h4>}
+              {group.title && (
+                <h4 className="m-0 text-wedly-sub font-bold text-wedly-navy">
+                  {styles.groupTitle ? <span className={styles.groupTitle}>{group.title}</span> : group.title}
+                </h4>
+              )}
               {group.target && (
                 <span
                   className={[

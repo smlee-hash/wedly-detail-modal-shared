@@ -7,6 +7,7 @@ import type { ChecklistRowField, ChecklistSpec } from "./types";
 import type { PanelStyles } from "./panel-styles";
 import type { ChecklistForm } from "./form-state";
 import {
+  FREE_TEXT_MAX,
   addRow,
   joinMonth,
   pickRowOption,
@@ -29,7 +30,7 @@ export type QuestionCtx = {
   /** 저장·읽기 중이면 모든 입력과 줄 단추를 잠근다. */
   busy: boolean;
   styles: PanelStyles;
-  /** 숫자 칸이 숫자 아닌 글자를 바로 지우고(최대 8자리) 폭을 질문의 max 로 정하는가 — 정책자금 승인 시안. */
+  /** 숫자 칸이 숫자 아닌 글자를 바로 지우고 자릿수를 질문의 max 로 정하는가 — 정책자금 승인 시안. */
   digitsOnly: boolean;
   byField: Record<string, string>;
   uid: string;
@@ -39,9 +40,8 @@ export type QuestionCtx = {
 };
 
 const DEFAULT_DIGITS = 3;
-/** 승인 시안의 숫자 칸 최대 자릿수(maxlength 8) — 1000 을 넘는 신용점수도 적은 뒤 저장 때 빨간 글로 알린다. */
+/** max 가 없는 정책자금 숫자 칸의 최대 자릿수. */
 const MAX_DIGITS = 8;
-const WIDE_MAX = 9999;
 
 export function onlyDigits(text: string): string {
   return text.replace(/\D/g, "");
@@ -64,15 +64,19 @@ type IntInputProps = {
   disabled: boolean;
   bad: boolean;
   errId: string;
+  /** 칸 이름이 따로 보이지 않을 때(질문 글 옆 숫자 칸) 읽어 줄 이름. */
+  ariaLabel?: string;
   onText: (text: string) => void;
 };
 
 /**
- * 숫자 칸 하나 — 기업인증은 지금 그대로(3자리·76px·글자 거르지 않음), 정책자금은 승인 시안대로 숫자 아닌 글자를 바로 지우고 8자리까지·폭 76/104px.
- * 정책자금 칸에는 maxLength 를 주지 않는다 — 브라우저가 「1,000,000」을 먼저 잘라 다른 숫자가 된다. 글자를 지운 뒤 8자리를 넘으면 앞 값을 둔다.
+ * 숫자 칸 하나 — 기업인증은 지금 그대로(3자리·76px·글자 거르지 않음), 정책자금은 승인 시안 2판대로 숫자 아닌 글자를 바로 지우고
+ * max 의 자릿수까지(신용점수 1000 → 4자리)·폭 104px.
+ * 정책자금 칸에는 maxLength 를 주지 않는다 — 브라우저가 「1,000」을 먼저 잘라 다른 숫자가 된다. 글자를 지운 뒤 자릿수를 넘으면 앞 값을 둔다.
  */
-export function IntInput({ styles, digitsOnly, value, max, disabled, bad, errId, onText }: IntInputProps) {
-  const width = digitsOnly && max !== undefined && max > WIDE_MAX ? "w-[104px]" : "w-[76px]";
+export function IntInput({ styles, digitsOnly, value, max, disabled, bad, errId, ariaLabel, onText }: IntInputProps) {
+  const width = digitsOnly ? "w-[104px]" : "w-[76px]";
+  const maxDigits = max !== undefined && max > 0 ? String(max).length : MAX_DIGITS;
   return (
     <input
       type="text"
@@ -81,11 +85,12 @@ export function IntInput({ styles, digitsOnly, value, max, disabled, bad, errId,
       maxLength={digitsOnly ? undefined : DEFAULT_DIGITS}
       value={value}
       disabled={disabled}
+      aria-label={ariaLabel}
       aria-invalid={bad}
       aria-describedby={bad ? errId : undefined}
       onChange={(e) => {
         const next = digitsOnly ? onlyDigits(e.target.value) : e.target.value;
-        if (!digitsOnly || next.length <= MAX_DIGITS) onText(next);
+        if (!digitsOnly || next.length <= maxDigits) onText(next);
       }}
       className={`${styles.input} ${bad ? styles.inputBad : styles.inputOk} ${width} text-right`}
     />
@@ -162,6 +167,31 @@ function RowMonth({ q, index, field, line, ctx, bad, errId }: CellProps & { bad:
   );
 }
 
+/** 밑줄 칸(정책자금 2판) — 40자까지, 빈칸에는 예 글을 흐리게 보인다. */
+function RowText({ q, index, field, line, ctx, bad, errId }: CellProps & { bad: boolean; errId: string }) {
+  const { busy, styles, edit } = ctx;
+  const keys = [rowErrorKey(q, index, field.id), q.list];
+  const label = [q.rowLabel, index + 1].filter(Boolean).join(" ");
+  return (
+    <input
+      type="text"
+      autoComplete="off"
+      maxLength={FREE_TEXT_MAX}
+      value={line[field.id] ?? ""}
+      placeholder={field.hint}
+      aria-label={`${label} ${field.say}`}
+      disabled={busy}
+      aria-invalid={bad}
+      aria-describedby={bad ? errId : undefined}
+      onChange={(e) => {
+        const v = e.target.value;
+        edit(keys, (f) => setRowText(f, q, index, field.id, v));
+      }}
+      className={`${styles.input} ${bad ? styles.inputBad : styles.inputOk} w-full min-w-0`}
+    />
+  );
+}
+
 function RowInt({ q, index, field, line, ctx, bad, errId }: CellProps & { bad: boolean; errId: string }) {
   const { busy, styles, digitsOnly, edit } = ctx;
   const keys = [rowErrorKey(q, index, field.id), q.list];
@@ -186,6 +216,7 @@ function RowControl(props: CellProps & { bad: boolean; errId: string }): ReactNo
   const type = props.field.type;
   if (type === "one") return <RowOne {...props} />;
   if (type === "month") return <RowMonth {...props} />;
+  if (type === "text") return <RowText {...props} />;
   return <RowInt {...props} />;
 }
 
@@ -242,7 +273,7 @@ export function ChecklistRows({ q, ctx }: { q: RowsQuestion; ctx: QuestionCtx })
                 지우기
               </button>
             </div>
-            <div className={styles.rowFields}>
+            <div className={q.fields.length === 3 ? styles.rowFieldsThree : styles.rowFields}>
               {q.fields.map((field) => (
                 <RowCell key={field.id} q={q} index={index} field={field} line={line} ctx={ctx} />
               ))}

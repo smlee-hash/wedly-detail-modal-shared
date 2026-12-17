@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChecklistBars } from "../ChecklistBars";
 import type { ChecklistClient } from "../client";
 import { CHECKLIST_KIND_CONFIG } from "../kinds";
-import { POLICY, policySaved } from "./specs";
+import { POLICY_V1, policySavedV1 } from "./specs";
 
 const SAVED = CHECKLIST_KIND_CONFIG["policy-fund"].savedMessage;
 
@@ -27,8 +27,8 @@ afterEach(async () => {
 function fakeClient(): ChecklistClient {
   return {
     biznoOfRow: () => "1234567890",
-    loadChecklist: async () => ({ ok: true, spec: POLICY, saved: null }),
-    saveChecklist: async (_row, answers) => ({ ok: true, saved: policySaved({ answers }) }),
+    loadChecklist: async () => ({ ok: true, spec: POLICY_V1, saved: null }),
+    saveChecklist: async (_row, answers) => ({ ok: true, saved: policySavedV1({ answers }) }),
     readChecklistFile: async () => ({ ok: false, message: "안 씀" }),
     fetchChecklistSheet: async () => ({ ok: false, message: "안 씀" }),
   };

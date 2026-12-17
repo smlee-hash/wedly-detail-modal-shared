@@ -5,8 +5,9 @@
 export type ChecklistKind = "cert" | "policy-fund";
 
 export type ChecklistChoiceValue = "yes" | "no" | "unknown";
-export type ChecklistCellKind = "tri" | "factory" | "int" | "months" | "check" | "choice";
-export type ChecklistQuestionType = "one" | "many" | "int" | "months" | "rows";
+/** text 는 정책자금만 — 밑줄 칸에 적는 짧은 글(40자까지). */
+export type ChecklistCellKind = "tri" | "factory" | "int" | "months" | "check" | "choice" | "text";
+export type ChecklistQuestionType = "one" | "many" | "int" | "months" | "rows" | "text";
 /** 기업인증은 yes·no·unknown 과 숫자만, 정책자금은 정본에 적힌 글자 값(예: "past")도 온다. */
 export type ChecklistOptionValue = string | number;
 
@@ -25,11 +26,13 @@ export type ChecklistOption = {
 export type ChecklistRowField = {
   id: string;
   say: string;
-  type: "one" | "month" | "int";
+  type: "one" | "month" | "int" | "text";
   options?: { label: string; value: string }[];
   after?: string;
   min?: number;
   max?: number;
+  /** text 칸만 — 빈칸에 흐리게 보이는 예 글. */
+  hint?: string;
 };
 
 export type ChecklistQuestion = {
@@ -46,6 +49,10 @@ export type ChecklistQuestion = {
   max?: number;
   years?: ChecklistRange;
   months?: ChecklistRange;
+  /** text 질문만 — 빈칸에 흐리게 보이는 예 글. */
+  hint?: string;
+  /** 정책자금 int 질문만 — 있으면 숫자 칸 옆에 이 글의 체크 칸을 두고, 켜면 값 "unknown" 을 담는다. */
+  unknown?: string;
   /**
    * 정책자금만 — 앞 질문의 답이 이 값일 때만 펼쳐진다(여러 줄 질문 또는 여러 개 고르기).
    * 번호(no)는 앞 질문과 같고, 화면은 앞 질문의 답 칸 아래에 이어 그린다.
@@ -55,11 +62,12 @@ export type ChecklistQuestion = {
   keepOthers?: boolean;
   /** 정책자금 many 질문만 — 선택지 없이도 받는 값(예: 다른 체크리스트에서 온 「모름」). 이 질문의 칸에 이 값이 있어도 지우지 않고, 켜진 단추도 없다. */
   alsoAccept?: string[];
-  /** 아래 다섯은 rows 질문에만 있다. list = 답의 rows 열쇠. */
+  /** 아래 여섯은 rows 질문에만 있다. list = 답의 rows 열쇠, blankRows = 아직 답이 없을 때 미리 펼쳐 두는 빈 줄 수. */
   list?: string;
   rowLabel?: string;
   addLabel?: string;
   maxRows?: number;
+  blankRows?: number;
   fields?: ChecklistRowField[];
 };
 
@@ -91,7 +99,7 @@ export type ChecklistSpec = {
   cells: ChecklistCell[];
 };
 
-/** tri·factory·choice 는 선택지 값, check 는 "yes" 또는 null, int 는 정수(정책자금은 "unknown" 도), months 는 총 개월 수. */
+/** tri·factory·choice 는 선택지 값, check 는 "yes" 또는 null, int 는 정수(정책자금은 "unknown" 도), months 는 총 개월 수, text 는 글자. */
 export type ChecklistValue = string | number | null;
 
 /** 저장되는 한 줄 — 칸 id → 값. 월은 "YYYY" 또는 "YYYY-MM". */
@@ -99,7 +107,7 @@ export type ChecklistRow = Record<string, string | number | null>;
 
 export type ChecklistAnswers = {
   version: string;
-  /** 머리 칸 다섯은 기업인증만 쓴다. */
+  /** 머리 칸 — 기업인증은 다섯, 정책자금은 정본 header 에 있는 넷(확인 날짜 없음). */
   checkedAt?: string | null;
   staff?: string | null;
   contactName?: string | null;

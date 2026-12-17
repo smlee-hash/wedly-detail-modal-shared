@@ -6,15 +6,15 @@ import { ChecklistQuestionBlock } from "../ChecklistQuestionBody";
 import type { QuestionCtx } from "../ChecklistRows";
 import { formFromAnswers } from "../form-state";
 import { panelStyles } from "../panel-styles";
-import { NOW, POLICY, questionOf } from "./specs";
+import { NOW, POLICY_V1, questionOf } from "./specs";
 
-const SCORE = questionOf(POLICY, "score");
+const SCORE = questionOf(POLICY_V1, "score");
 const ERR = "0에서 1000 사이 숫자로 적어 주세요.";
 
 function render(size: "large" | "normal"): string {
   const ctx: QuestionCtx = {
-    spec: POLICY,
-    form: formFromAnswers(POLICY, null, NOW),
+    spec: POLICY_V1,
+    form: formFromAnswers(POLICY_V1, null, NOW),
     busy: false,
     styles: panelStyles(size),
     digitsOnly: true,

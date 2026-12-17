@@ -1,8 +1,12 @@
 // 시험에 함께 쓰는 질문지 — 정책자금은 리포트 앱이 실제로 주는 질문지 그대로, 기업인증은 모양만 줄인 것.
+// POLICY = 지금 정본(2판, 대표님 PDF 12/17). POLICY_V1 = 옛 1판 — 이어지는 질문(when)·함께 쓰는 칸·년월·숫자 줄 칸처럼
+// 2판 정본에는 없지만 공용 엔진이 계속 받는 모양을 시험하는 데만 쓴다.
 import policyJson from "../__fixtures__/policy-fund-spec.json";
+import policyV1Json from "../__fixtures__/policy-fund-v1-spec.json";
 import type { ChecklistAnswers, ChecklistQuestion, ChecklistSaved, ChecklistSpec } from "../types";
 
 export const POLICY = policyJson as unknown as ChecklistSpec;
+export const POLICY_V1 = policyV1Json as unknown as ChecklistSpec;
 
 export const CERT: ChecklistSpec = {
   version: "cert-checklist-v2",
@@ -64,17 +68,32 @@ export function questionOf(spec: ChecklistSpec, id: string): ChecklistQuestion {
   return found;
 }
 
-export function policyAnswers(over: Partial<ChecklistAnswers> = {}): ChecklistAnswers {
-  const values = Object.fromEntries(POLICY.cells.map((c) => [c.id, null]));
+function blankAnswers(spec: ChecklistSpec, over: Partial<ChecklistAnswers>): ChecklistAnswers {
+  const values = Object.fromEntries(spec.cells.map((c) => [c.id, null]));
   return {
-    version: "policy-fund-v1",
+    version: spec.version,
     rows: { loans: [] },
     ...over,
     values: { ...values, ...(over.values ?? {}) },
   };
 }
 
+export function policyAnswers(over: Partial<ChecklistAnswers> = {}): ChecklistAnswers {
+  return blankAnswers(POLICY, over);
+}
+
+export function policyAnswersV1(over: Partial<ChecklistAnswers> = {}): ChecklistAnswers {
+  return blankAnswers(POLICY_V1, over);
+}
+
+/** 2판 빌린 돈 한 줄 — 누가·어디서·언제(밑줄 칸 글). */
 export const LOAN = {
+  who: "대표님",
+  lender: "신용보증재단",
+  borrowedAt: "2023년 5월",
+};
+
+export const LOAN_V1 = {
   place: "bank",
   borrowed: 5000,
   left: 4200,
@@ -90,6 +109,10 @@ export function policySaved(over: Partial<ChecklistSaved> = {}): ChecklistSaved 
     savedByApp: "hive",
     ...over,
   };
+}
+
+export function policySavedV1(over: Partial<ChecklistSaved> = {}): ChecklistSaved {
+  return policySaved({ answers: policyAnswersV1(), ...over });
 }
 
 export function certSaved(over: Partial<ChecklistSaved> = {}): ChecklistSaved {
