@@ -283,7 +283,7 @@ export function ChecklistDialog({ p, spec, form }: { p: PanelController; spec: C
             type="button"
             onClick={p.closeDialog}
             aria-label="닫기"
-            className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-wedly-t2 hover:text-wedly-t1 hover:bg-wedly-bg-gray transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent shrink-0 text-lg leading-none"
+            className={styles.closeX}
           >
             ×
           </button>

@@ -11,6 +11,8 @@ export type PanelStyles = {
   /** 창 이름 글 — h2(section 층) 안에 놓인다. 큰 창만 한 층 크게 쓴다. */
   title: string;
   company: string;
+  /** 머리 오른쪽 × 단추 — 큰 창은 마우스를 올려도 글자색이 그대로다(승인 시안 .x:hover). */
+  closeX: string;
   toolbar: string;
   photoBtn: string;
   sheetBtn: string;
@@ -93,6 +95,7 @@ const NORMAL: PanelStyles = {
   head: "px-5 py-3.5 border-b border-wedly-bd/60 bg-white flex items-center justify-between gap-3 shrink-0",
   title: "block",
   company: "text-[12px] text-wedly-muted truncate",
+  closeX: "w-8 h-8 inline-flex items-center justify-center rounded-lg text-wedly-t2 hover:text-wedly-t1 hover:bg-wedly-bg-gray transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent shrink-0 text-lg leading-none",
   toolbar: "px-5 py-2.5 border-b border-wedly-bd/40 bg-wedly-bg-gray/40 flex flex-wrap items-center gap-2 shrink-0",
   photoBtn:
     "inline-flex items-center gap-1.5 rounded-lg border border-wedly-bd-blue bg-wedly-bg-blue/40 hover:bg-wedly-bg-blue/70 px-3 py-1.5 min-h-[40px] sm:min-h-[32px] text-[13px] sm:text-[12px] font-semibold text-wedly-accent-ink transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent/30",
@@ -155,9 +158,10 @@ const LARGE: PanelStyles = {
   head: "px-6 py-4 border-b border-wedly-bd bg-white flex items-center justify-between gap-3 shrink-0",
   title: "block text-wedly-page",
   company: "text-wedly-sub text-wedly-muted truncate",
+  closeX: "w-8 h-8 inline-flex items-center justify-center rounded-lg text-wedly-t2 hover:bg-wedly-bg-gray transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent shrink-0 text-lg leading-none",
   toolbar: "relative px-6 py-3 border-b border-wedly-bd bg-wedly-bg-gray/40 flex flex-wrap items-center gap-2 shrink-0",
   photoBtn:
-    "inline-flex items-center justify-center gap-1.5 rounded-[10px] border border-wedly-bd-blue bg-wedly-bg-blue/40 hover:bg-wedly-bg-blue/70 px-[18px] py-2 min-h-[40px] text-wedly-section font-semibold text-wedly-accent-ink transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent/30",
+    "inline-flex items-center justify-center gap-1.5 rounded-[10px] border border-wedly-bd-blue bg-wedly-bg-blue/25 px-[18px] py-2 min-h-[40px] text-wedly-section font-semibold text-wedly-accent-ink transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent/30",
   sheetBtn: `${LARGE_BTN} font-medium bg-white text-wedly-t2 border border-wedly-bd hover:bg-wedly-bg-gray gap-1.5`,
   menuAnchor: "relative max-[680px]:static",
   menu: "absolute left-0 top-full mt-1.5 max-[680px]:left-auto max-[680px]:right-[14px] max-[680px]:top-[58px] max-[680px]:mt-0 z-20 w-[200px] rounded-xl border border-wedly-bd bg-white p-1.5 shadow-wedly-overlay",
