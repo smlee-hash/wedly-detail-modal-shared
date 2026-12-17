@@ -57,20 +57,20 @@ const savedIcon = (): ReactNode => (
 function barTone(state: ChecklistBarState, tone: ChecklistKindConfig["tone"], second: boolean): string {
   if (state === "new") {
     return tone === "navy"
-      ? "bg-wedly-navy hover:bg-wedly-navy/90 text-white cursor-pointer focus-visible:ring-white/70"
-      : "bg-wedly-accent hover:bg-wedly-accent-hover text-white cursor-pointer focus-visible:ring-white/70";
+      ? "bg-wedly-navy hover:bg-wedly-navy/90 text-white cursor-pointer"
+      : "bg-wedly-accent hover:bg-wedly-accent-hover text-white cursor-pointer";
   }
   if (state === "saved") {
     const left = second ? " min-[681px]:border-l" : "";
-    return `bg-wedly-bg-green/25 hover:bg-wedly-bg-green/40 border-b border-wedly-bd-green${left} text-wedly-navy cursor-pointer focus-visible:ring-wedly-accent/40`;
+    return `bg-wedly-bg-green/25 hover:bg-wedly-bg-green/40 border-b border-wedly-bd-green${left} text-wedly-navy cursor-pointer`;
   }
   if (state === "failed") {
-    return "bg-wedly-bg-red/35 hover:bg-wedly-bg-red/55 border-b border-wedly-bd-red text-wedly-navy cursor-pointer focus-visible:ring-wedly-accent/40";
+    return "bg-wedly-bg-red/35 hover:bg-wedly-bg-red/55 border-b border-wedly-bd-red text-wedly-navy cursor-pointer";
   }
   if (state === "forbidden") {
-    return "bg-wedly-bg-red/35 border-b border-wedly-bd-red text-wedly-navy cursor-default focus-visible:ring-wedly-accent/40";
+    return "bg-wedly-bg-red/35 border-b border-wedly-bd-red text-wedly-navy cursor-default";
   }
-  return "bg-wedly-bg-gray/60 border-b border-wedly-bd text-wedly-navy cursor-default focus-visible:ring-wedly-accent/40";
+  return "bg-wedly-bg-gray/60 border-b border-wedly-bd text-wedly-navy cursor-default";
 }
 
 function iconTone(state: ChecklistBarState): string {
@@ -99,7 +99,7 @@ export function ChecklistBar({ config, state, subText, reportFailed, second, tri
       disabled={disabled}
       aria-haspopup={isNew || isSaved ? "dialog" : undefined}
       className={[
-        "grow w-full min-w-0 min-h-[76px] max-[681px]:min-h-[72px] px-6 py-3.5 max-[681px]:px-3.5 max-[681px]:py-3 flex items-center justify-between gap-3.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset",
+        "grow w-full min-w-0 min-h-[76px] max-[681px]:min-h-[72px] px-6 py-3.5 max-[681px]:px-3.5 max-[681px]:py-3 flex items-center justify-between gap-3.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-wedly-accent/45",
         barTone(state, config.tone, second),
       ].join(" ")}
     >

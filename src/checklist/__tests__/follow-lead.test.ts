@@ -116,7 +116,7 @@ describe("이어지는 여러 개 고르기(keepOthers) — 켜고 꺼도 다른
   });
 });
 
-describe("저장 — 숨은 질문의 칸을 지우지 않되 「예」가 남지 않는다", () => {
+describe("저장 — 숨은 질문의 칸을 지우지 않고, 앞 질문이 「아니오」일 때만 「예」를 비운다", () => {
   it("「아니오」를 저장하면 세 칸의 「아니오」가 그대로 실린다", () => {
     const f = press(blank(), A_NO);
     expect(f.values["arrears.has"]).toBe("no");
@@ -134,12 +134,14 @@ describe("저장 — 숨은 질문의 칸을 지우지 않되 「예」가 남�
     expect(CELLS.map((id) => saved(f).values[id])).toEqual(["yes", null, "yes", "no"]);
   });
 
-  it("「예」를 다시 눌러 끄면 켜 둔 칸의 「예」는 지워지고 「아니오」·「모름」은 남는다", () => {
+  it("「예」를 다시 눌러 끄면 앞 질문만 비고 켜 둔 체크는 숨은 채 남아 저장된다 — 「예」를 다시 누르면 그대로 보인다(승인 시안)", () => {
     let f = tick(tick(press(withValues({ "arrears.socialIns": "no" })), LOCAL), NATIONAL);
     f = pickOne(f, ARREARS, A_YES);
     expect(f.values["arrears.has"]).toBeNull();
     f = afterAnswer(POLICY, f, ARREARS);
-    expect(vals(f)).toEqual([null, null, null, "no"]);
+    expect(vals(f)).toEqual([null, "yes", "yes", "no"]);
+    expect(CELLS.map((id) => saved(f).values[id])).toEqual([null, "yes", "yes", "no"]);
+    expect(vals(press(f))).toEqual(["yes", "yes", "yes", "no"]);
     const unk = afterAnswer(POLICY, pickOne(press(withValues({ "arrears.localTax": "unknown" })), ARREARS, A_YES), ARREARS);
     expect(vals(unk)).toEqual([null, null, "unknown", null]);
   });
@@ -149,12 +151,12 @@ describe("저장 — 숨은 질문의 칸을 지우지 않되 「예」가 남�
     expect(vals(f)).toEqual(["no", "no", "no", "no"]);
   });
 
-  it("앞 질문이 「예」가 아닌데 켜진 「예」가 남아 있는 폼(초안·사진 채우기)은 저장에서 「예」만 비운다", () => {
+  it("앞 질문이 「아니오」인데 켜진 「예」가 남아 있는 폼(초안·사진 채우기)은 저장에서 「예」만 비운다", () => {
     const stale = withValues({ "arrears.has": "no", "arrears.localTax": "yes", "arrears.socialIns": "no", "arrears.nationalTax": "unknown" });
     const out = saved(stale).values;
     expect(CELLS.map((id) => out[id])).toEqual(["no", "unknown", null, "no"]);
-    // 앞 질문이 비어 있어도 같다
-    expect(saved(withValues({ "arrears.localTax": "yes" })).values["arrears.localTax"]).toBeNull();
+    // 앞 질문이 비어 있으면 승인 시안처럼 그대로 싣는다(기업인증과 함께 쓰는 답이 지워지지 않게)
+    expect(saved(withValues({ "arrears.localTax": "yes" })).values["arrears.localTax"]).toBe("yes");
   });
 
   it("「없음」(alone)이 같은 칸에 「아니오」를 적는 질문지에서도 숨은 질문의 「아니오」는 저장에서 지워지지 않는다", () => {
@@ -166,9 +168,9 @@ describe("저장 — 숨은 질문의 칸을 지우지 않되 「예」가 남�
       { label: "없음", alone: true, set: { "arrears.nationalTax": "no", "arrears.localTax": "no", "arrears.socialIns": "no" } },
     ];
     const base = formFromAnswers(spec, null, NOW);
-    const f = { ...base, values: { ...base.values, "arrears.nationalTax": "no", "arrears.localTax": "yes", "arrears.socialIns": "no" } };
+    const f = { ...base, values: { ...base.values, "arrears.has": "no", "arrears.nationalTax": "no", "arrears.localTax": "yes", "arrears.socialIns": "no" } };
     const r = answersFromForm(spec, f, NOW);
-    expect(r.ok && CELLS.map((id) => r.answers.values[id])).toEqual([null, "no", null, "no"]);
+    expect(r.ok && CELLS.map((id) => r.answers.values[id])).toEqual(["no", "no", null, "no"]);
   });
 
   it("저장한 답을 폼으로 되돌려 다시 꺼내면 같은 답이고, 지금 폼과도 같은 답이다", () => {
@@ -280,10 +282,13 @@ describe("저장 기록을 다시 열 때 — 서버가 덮어 준 함께 쓰는
     expect(vals(opened(press(blank()), null))).toEqual(["yes", null, null, null]);
   });
 
-  it("「예」로 저장한 뒤 기업인증이 체납 답을 지우기만 했으면(빈칸) 「예」가 남는다", () => {
+  it("「예」로 저장한 뒤 기업인증이 체납 답을 지우기만 해 켜진 칸이 없으면 「예」도 비워 다시 묻는다(승인 시안 follow())", () => {
     const f = opened(tick(press(blank()), LOCAL), { "arrears.localTax": null });
-    expect(vals(f)).toEqual(["yes", null, null, null]);
-    expect(isOptionSelected(A_YES, f)).toBe(true);
+    expect(vals(f)).toEqual([null, null, null, null]);
+    expect(isOptionSelected(A_YES, f)).toBe(false);
+    // 다른 체크가 남아 있으면 「예」도 남는다
+    const two = opened(tick(tick(press(blank()), LOCAL), NATIONAL), { "arrears.localTax": null });
+    expect(vals(two)).toEqual(["yes", "yes", null, null]);
   });
 
   it("「아니오」로 저장한 뒤 기업인증이 답을 지우면 「아니오」도 비워 다시 묻는다", () => {
