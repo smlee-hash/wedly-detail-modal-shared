@@ -162,7 +162,7 @@ const LARGE: PanelStyles = {
   menuAnchor: "relative max-[680px]:static",
   menu: "absolute left-0 top-full mt-1.5 max-[680px]:left-auto max-[680px]:right-[14px] max-[680px]:top-[58px] max-[680px]:mt-0 z-20 w-[200px] rounded-xl border border-wedly-bd bg-white p-1.5 shadow-wedly-overlay",
   menuItem:
-    "w-full flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-wedly-section text-wedly-t1 hover:bg-wedly-bg-blue/40 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent/30",
+    "w-full flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-wedly-section font-semibold text-wedly-navy hover:bg-wedly-bg-blue/40 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-wedly-accent/30",
   menuNote: null,
   body: "flex-1 overflow-y-auto px-6 py-5 max-[680px]:p-3 grid gap-[18px] min-w-0 content-start auto-rows-max",
   groups: "grid gap-[18px] min-w-0",
