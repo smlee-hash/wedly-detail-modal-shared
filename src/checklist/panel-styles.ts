@@ -218,7 +218,8 @@ const LARGE: PanelStyles = {
   chipOn: `min-h-[44px] px-5 max-[681px]:px-4 py-2 rounded-[10px] border text-wedly-section leading-[1.45] cursor-pointer transition-colors ${LARGE_FOCUS} disabled:opacity-60 disabled:cursor-default bg-wedly-accent border-wedly-accent text-white font-semibold`,
   chipOff: `min-h-[44px] px-5 max-[681px]:px-4 py-2 rounded-[10px] border text-wedly-section leading-[1.45] cursor-pointer transition-colors ${LARGE_FOCUS} disabled:opacity-60 disabled:cursor-default bg-white border-wedly-bd text-wedly-t1 hover:bg-wedly-bg-blue/40`,
   manyFlex: "flex flex-wrap gap-2",
-  manyGrid: "grid grid-cols-2 sm:grid-cols-3 gap-2",
+  // 시안 .big .cks 는 보기 수와 상관없이 줄바꿈 배치다 — 보기 7개인 「나라 돈이면 어느 곳인가요?」도 격자로 바꾸지 않는다.
+  manyGrid: "flex flex-wrap gap-2",
   check: `flex items-center ${LARGE_CHECK}`,
   checkAlone: `flex items-center ${LARGE_CHECK}`,
   checkInline: `inline-flex items-center ${LARGE_CHECK}`,
