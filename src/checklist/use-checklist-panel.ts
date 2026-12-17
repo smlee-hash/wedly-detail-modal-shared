@@ -225,10 +225,14 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
   const dialogOpen = open && ready;
   const menuOpen = dialogOpen && sheetMenuOpen && busy === null;
 
+  // 「저장했습니다.」는 방금 저장한 그 창에서만 맞는 글이다 — 닫거나 답을 또 고치면 지운다(다른 안내는 아직 맞으니 둔다).
+  const dropSavedNotice = useCallback(() => setMsg((m) => (m?.kind === "ok" ? null : m)), []);
+
   const closeDialog = useCallback(() => {
     setSheetMenuOpen(false);
+    dropSavedNotice();
     onClose(kind);
-  }, [onClose, kind]);
+  }, [onClose, kind, dropSavedNotice]);
 
   function onBarClick() {
     if (!hasBiz || loading || forbidden) return;
@@ -274,6 +278,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
 
   const edit = useCallback<EditFn>((keys, fn) => {
     touched.current = true;
+    dropSavedNotice();
     setForm((f) => (f ? fn(f) : f));
     setErrs((prev) => {
       if (!keys.some((k) => k in prev.byField)) return prev;
@@ -281,7 +286,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
       for (const k of keys) delete byField[k];
       return { ...prev, byField };
     });
-  }, []);
+  }, [dropSavedNotice]);
 
   const resetErrs = useCallback(() => setErrs(NO_ERRS), []);
 
