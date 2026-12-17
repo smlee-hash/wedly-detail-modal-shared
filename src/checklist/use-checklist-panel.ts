@@ -225,14 +225,14 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
   const dialogOpen = open && ready;
   const menuOpen = dialogOpen && sheetMenuOpen && busy === null;
 
-  // 「저장했습니다.」는 방금 저장한 그 창에서만 맞는 글이다 — 닫거나 답을 또 고치면 지운다(다른 안내는 아직 맞으니 둔다).
+  // 「저장했습니다.」는 방금 저장한 그 창에서만 맞는 글이다 — 창을 새로 열거나 답을 또 고치면 지운다(다른 안내는 아직 맞으니 둔다).
+  // 닫을 때가 아니라 열 때 지운다 — 저장 응답이 닫은 뒤에 와도 다시 연 창에 남지 않게.
   const dropSavedNotice = useCallback(() => setMsg((m) => (m?.kind === "ok" ? null : m)), []);
 
   const closeDialog = useCallback(() => {
     setSheetMenuOpen(false);
-    dropSavedNotice();
     onClose(kind);
-  }, [onClose, kind, dropSavedNotice]);
+  }, [onClose, kind]);
 
   function onBarClick() {
     if (!hasBiz || loading || forbidden) return;
@@ -241,6 +241,7 @@ export function useChecklistPanel({ row, config, client, open, requestOpen, onCl
       setAttempt((n) => n + 1);
       return;
     }
+    dropSavedNotice();
     requestOpen(kind, "user");
   }
 
