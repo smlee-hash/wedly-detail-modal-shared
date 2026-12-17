@@ -1,6 +1,6 @@
 "use client";
 
-// 질문 하나의 답 칸(노션 NO.818·NO.1003) — one·many·int·months 와 여러 줄(rows).
+// 질문 하나의 답 칸(노션 NO.818·NO.1003) — one·many·int·months·text 와 여러 줄(rows).
 // 질문·선택지 글은 모두 spec 에서 온다. 크기별 클래스는 panel-styles 에서 받는다.
 // 이어지는 질문(when)은 자기 번호·질문 글 없이, 조건이 맞을 때 앞 질문 블록의 답 칸 아래에 이어 그린다.
 import { useId, type ReactNode } from "react";
@@ -13,11 +13,13 @@ import {
   questionError,
   setIntText,
   setMonthsText,
+  setTextValue,
   splitBoldSegments,
+  toggleIntUnknown,
   toggleMany,
   toggleMonthsOption,
 } from "./form-state";
-import { isRowsQuestion } from "./rows";
+import { FREE_TEXT_MAX, isRowsQuestion } from "./rows";
 
 function QuestionSay({ say, bold }: { say: string; bold: readonly string[] }) {
   const segs = splitBoldSegments(say, bold);
@@ -83,24 +85,62 @@ function ManyChecks({ q, ctx, keys }: { q: ChecklistQuestion; ctx: QuestionCtx; 
   );
 }
 
+/** 숫자 칸 — 정책자금 질문에 unknown 글(「모름」)이 있으면 옆에 그 체크 칸을 두고, 켜면 숫자 칸을 비우고 잠근다(승인 시안 2판). */
 function IntBody({ q, ctx, keys, errId, bad }: { q: ChecklistQuestion; ctx: QuestionCtx; keys: readonly string[]; errId: string; bad: boolean }) {
   const { form, busy, styles, digitsOnly, edit } = ctx;
   const cellId = q.cells[0];
-  return (
+  const unknown = !!q.unknown && form.values[cellId] === "unknown";
+  const number = (
     <span className={styles.unit}>
       {q.before && <span>{q.before}</span>}
       <IntInput
         styles={styles}
         digitsOnly={digitsOnly}
-        value={form.intText[cellId] ?? ""}
+        value={unknown ? "" : (form.intText[cellId] ?? "")}
         max={q.max}
-        disabled={busy}
+        disabled={busy || unknown}
         bad={bad}
         errId={errId}
+        ariaLabel={digitsOnly ? q.say : undefined}
         onText={(v) => edit(keys, (f) => setIntText(f, cellId, v))}
       />
       {q.after && <span>{q.after}</span>}
     </span>
+  );
+  if (!q.unknown) return number;
+  return (
+    <div className={styles.intLine}>
+      {number}
+      <label className={styles.checkInline}>
+        <input type="checkbox" checked={unknown} disabled={busy} onChange={() => edit(keys, (f) => toggleIntUnknown(f, q))} className={styles.checkBox} />
+        <span>{q.unknown}</span>
+      </label>
+    </div>
+  );
+}
+
+/** 밑줄 칸 하나(정책자금 2판) — 40자까지, 빈칸에는 예 글을 흐리게 보인다. */
+function TextBody({ q, ctx, keys, errId, bad }: { q: ChecklistQuestion; ctx: QuestionCtx; keys: readonly string[]; errId: string; bad: boolean }) {
+  const { form, busy, styles, edit } = ctx;
+  const cellId = q.cells[0];
+  const value = form.values[cellId];
+  return (
+    <input
+      type="text"
+      autoComplete="off"
+      maxLength={FREE_TEXT_MAX}
+      value={typeof value === "string" ? value : ""}
+      placeholder={q.hint}
+      aria-label={q.say}
+      disabled={busy}
+      aria-invalid={bad}
+      aria-describedby={bad ? errId : undefined}
+      onChange={(e) => {
+        const v = e.target.value;
+        edit(keys, (f) => setTextValue(f, cellId, v));
+      }}
+      className={`${styles.input} ${bad ? styles.inputBad : styles.inputOk} ${styles.textWide}`}
+    />
   );
 }
 
@@ -173,6 +213,7 @@ function QuestionAnswer({ q, ctx, errId, bad }: { q: ChecklistQuestion; ctx: Que
   if (q.type === "many" && q.options) return <ManyChecks q={q} ctx={ctx} keys={keys} />;
   if (q.type === "int") return <IntBody q={q} ctx={ctx} keys={keys} errId={errId} bad={bad} />;
   if (q.type === "months") return <MonthsBody q={q} ctx={ctx} keys={keys} errId={errId} bad={bad} />;
+  if (q.type === "text") return <TextBody q={q} ctx={ctx} keys={keys} errId={errId} bad={bad} />;
   if (isRowsQuestion(q)) return <ChecklistRows q={q} ctx={ctx} />;
   return null;
 }

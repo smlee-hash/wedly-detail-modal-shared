@@ -22,6 +22,10 @@ export type ParsedText = { value: ChecklistValue; error?: string };
 
 const MSG_MONTH = "년은 네 자리, 월은 1~12로 적어 주세요.";
 const MSG_NUMBER = "숫자로 적어 주세요.";
+/** 글 칸(text)에 적을 수 있는 글자 수 — 리포트 앱 검사와 같다. */
+export const FREE_TEXT_MAX = 40;
+const MSG_TEXT_LONG = `${FREE_TEXT_MAX}자까지만 적어 주세요.`;
+const HIDDEN_CHARS = /[\p{Cc}\p{Cf}]/gu;
 
 export function isRowsQuestion(q: ChecklistQuestion): q is RowsQuestion {
   return q.type === "rows" && typeof q.list === "string" && Array.isArray(q.fields);
@@ -103,11 +107,18 @@ export function openWhenRows(spec: ChecklistSpec, form: ChecklistForm, answered:
   );
 }
 
+/** 아직 답이 없는 질문지에 미리 펼쳐 두는 빈 줄(blankRows 개). */
+export function blankFormRows(q: RowsQuestion): FormRow[] {
+  return Array.from({ length: q.blankRows ?? 0 }, () => Object.fromEntries(q.fields.map((f) => [f.id, ""])));
+}
+
+/** 줄을 지운다. 빈 줄을 미리 펼치는 질문(blankRows)은 마지막 줄을 지우면 빈 줄 하나를 다시 둔다(승인 시안과 같다). */
 export function removeRow(form: ChecklistForm, q: ChecklistQuestion, i: number): ChecklistForm {
   if (!isRowsQuestion(q)) return form;
   const lines = form.rows?.[q.list] ?? [];
   if (!isIndex(lines, i)) return form;
-  return withRows(form, q.list, lines.filter((_, k) => k !== i));
+  const kept = lines.filter((_, k) => k !== i);
+  return withRows(form, q.list, kept.length === 0 && (q.blankRows ?? 0) > 0 ? blankFormRows(q).slice(0, 1) : kept);
 }
 
 export function setRowText(form: ChecklistForm, q: ChecklistQuestion, i: number, fieldId: string, text: string): ChecklistForm {
@@ -130,14 +141,18 @@ export function joinMonth(year: string, month: string): string {
   return month === "" ? year : `${year}-${month}`;
 }
 
-/** 아무것도 안 적은 줄을 버린다. 버릴 것이 없으면 같은 폼을 돌려준다. */
+/**
+ * 아무것도 안 적은 줄을 버린다. 버릴 것이 없으면 같은 폼을 돌려준다.
+ * 빈 줄을 미리 펼치는 질문(blankRows)은 화면의 줄을 그대로 둔다 — 승인 시안 2판은 저장해도 화면 줄이 그대로이고
+ * 저장본에서만 빈 줄이 빠진다. 그 질문의 서버 오류 줄 번호는 screenRowErrors 가 화면 줄 번호로 바꾼다.
+ */
 export function dropBlankRows(spec: ChecklistSpec, form: ChecklistForm): ChecklistForm {
   if (!form.rows) return form;
   const rows = { ...form.rows };
   let changed = false;
   for (const q of rowsQuestions(spec)) {
     const lines = rows[q.list];
-    if (!lines) continue;
+    if (!lines || (q.blankRows ?? 0) > 0) continue;
     const kept = lines.filter((line) => !isBlankFormRow(q, line));
     if (kept.length !== lines.length) {
       rows[q.list] = kept;
@@ -147,9 +162,33 @@ export function dropBlankRows(spec: ChecklistSpec, form: ChecklistForm): Checkli
   return changed ? { ...form, rows } : form;
 }
 
+/**
+ * 서버 오류의 줄 번호(빈 줄을 버린 저장본 기준)를 화면 줄 번호로 바꾼다 — 빈 줄을 화면에 남기는 질문(blankRows)만.
+ * 저장본 k번째 줄 = 화면에서 k번째로 적은 줄. 맞는 줄이 없으면 그대로 둔다.
+ */
+export function screenRowErrors(
+  spec: ChecklistSpec,
+  form: ChecklistForm,
+  errors: ChecklistFieldError[] | undefined,
+): ChecklistFieldError[] | undefined {
+  const kept = rowsQuestions(spec).filter((q) => (q.blankRows ?? 0) > 0);
+  if (!errors || kept.length === 0) return errors;
+  return errors.map((e) => {
+    for (const q of kept) {
+      const m = e.field.startsWith(`${q.list}.`) ? /^(\d+)\.(.+)$/.exec(e.field.slice(q.list.length + 1)) : null;
+      if (!m) continue;
+      const filled = (form.rows?.[q.list] ?? []).flatMap((line, i) => (isBlankFormRow(q, line) ? [] : [i]));
+      const at = filled[Number(m[1])];
+      return at === undefined ? e : { ...e, field: rowErrorKey(q, at, m[2]) };
+    }
+    return e;
+  });
+}
+
 // ---- 답 ↔ 폼 줄 변환 ------------------------------------------------------------
 
 function textOfStored(f: ChecklistRowField, v: unknown): string {
+  if (f.type === "text") return typeof v === "string" ? v : "";
   if (f.type === "one") return typeof v === "string" && (f.options ?? []).some((o) => o.value === v) ? v : "";
   if (f.type === "int") return typeof v === "number" && Number.isInteger(v) ? String(v) : "";
   return typeof v === "string" ? v : "";
@@ -218,7 +257,22 @@ function parseMonth(text: string): ParsedText {
   return { value: month === null ? m[1] : `${m[1]}-${String(month).padStart(2, "0")}` };
 }
 
+/**
+ * 글 칸(text) 글자 → 저장 값. 리포트 앱처럼 모양을 맞추고(NFKC) 숨은 글자를 빼고 빈칸을 하나로 줄인 뒤 40자까지만 받는다.
+ * 비면 null.
+ */
+export function parseFreeText(raw: string): ParsedText {
+  const text = raw
+    .normalize("NFKC")
+    .replace(HIDDEN_CHARS, (c) => (/[\t\n\v\f\r\u0085]/.test(c) ? " " : ""))
+    .replace(/\s+/g, " ")
+    .trim();
+  if (text === "") return { value: null };
+  return Array.from(text).length > FREE_TEXT_MAX ? { value: null, error: MSG_TEXT_LONG } : { value: text };
+}
+
 function parseField(f: ChecklistRowField, raw: string): ParsedText {
+  if (f.type === "text") return parseFreeText(raw);
   const text = raw.replace(/\s+/g, " ").trim();
   if (text === "") return { value: null };
   if (f.type === "one") return { value: (f.options ?? []).some((o) => o.value === text) ? text : null };
