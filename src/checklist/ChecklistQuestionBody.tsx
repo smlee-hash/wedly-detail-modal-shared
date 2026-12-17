@@ -75,7 +75,7 @@ function ManyChecks({ q, ctx, keys }: { q: ChecklistQuestion; ctx: QuestionCtx; 
               onChange={() => edit(keys, (f) => afterAnswer(ctx.spec, toggleMany(f, q, opt), q), "pick")}
               className={styles.checkBox}
             />
-            <span className="min-w-0 break-words">{opt.label}</span>
+            <span className={styles.checkText}>{opt.label}</span>
           </label>
         );
       })}

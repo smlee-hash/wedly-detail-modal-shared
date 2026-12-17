@@ -54,6 +54,8 @@ export type PanelStyles = {
   checkAlone: string;
   checkInline: string;
   checkBox: string;
+  /** 체크 칸 이름 글 — 큰 창은 창 뿌리의 줄바꿈(낱말 단위·긴 글은 아무 데서나)을 그대로 물려받는다. */
+  checkText: string;
   input: string;
   inputOk: string;
   inputBad: string;
@@ -136,6 +138,7 @@ const NORMAL: PanelStyles = {
   checkAlone: "flex items-center gap-2 min-h-[40px] sm:min-h-[30px] min-w-0 cursor-pointer text-[14px] sm:text-[13px] text-wedly-t2",
   checkInline: "inline-flex items-center gap-2 min-h-[40px] sm:min-h-[30px] cursor-pointer text-[14px] sm:text-[13px] text-wedly-t2",
   checkBox: `h-4 w-4 ${CHECK_BOX}`,
+  checkText: "min-w-0 break-words",
   input:
     "rounded-lg border bg-white text-wedly-t1 px-3 py-1.5 min-h-[40px] sm:min-h-[30px] text-[16px] sm:text-[13px] placeholder:text-wedly-muted hover:border-wedly-accent/50 focus:outline-none focus:ring-2 transition-colors disabled:opacity-60",
   inputOk: INPUT_OK,
@@ -158,7 +161,7 @@ const NORMAL: PanelStyles = {
 const LARGE: PanelStyles = {
   overlay: "fixed inset-0 z-[120] flex items-center justify-center bg-black/45 p-5 max-[681px]:p-2.5",
   dialog:
-    "w-full max-w-[900px] max-h-[92dvh] flex flex-col overflow-hidden rounded-wedly-card border border-wedly-bd bg-white shadow-wedly-overlay animate-modal-in focus:outline-none",
+    "w-full max-w-[900px] max-h-[92dvh] flex flex-col overflow-hidden rounded-wedly-card border border-wedly-bd bg-white shadow-wedly-overlay animate-modal-in focus:outline-none break-keep [overflow-wrap:anywhere]",
   head: "px-6 py-4 border-b border-wedly-bd bg-white flex items-center justify-between gap-3 shrink-0",
   title: "block text-wedly-page",
   company: "text-wedly-sub text-wedly-muted truncate",
@@ -179,7 +182,7 @@ const LARGE: PanelStyles = {
   question: "p-5 max-[681px]:px-3.5 max-[681px]:py-4 grid gap-3.5 min-w-0",
   qTitle: "flex items-start gap-3 min-w-0",
   qNo: "w-[26px] h-[26px] rounded-full bg-wedly-navy text-white text-wedly-section font-semibold inline-flex items-center justify-center shrink-0",
-  qSay: "m-0 text-wedly-page leading-[26px] font-semibold text-wedly-t1 break-keep break-words min-w-0",
+  qSay: "m-0 text-wedly-page leading-[26px] font-semibold text-wedly-t1 min-w-0",
   qBody: "pl-[38px] max-[681px]:pl-0 min-w-0 grid gap-3.5 auto-rows-max",
   inline: true,
   qLine: "flex flex-wrap items-center justify-between gap-x-6 gap-y-3 min-w-0",
@@ -199,6 +202,7 @@ const LARGE: PanelStyles = {
   checkAlone: `flex items-center ${LARGE_CHECK}`,
   checkInline: `inline-flex items-center ${LARGE_CHECK}`,
   checkBox: `h-5 w-5 shrink-0 accent-wedly-accent ${LARGE_FOCUS}`,
+  checkText: "min-w-0",
   input: `rounded-[10px] border bg-white text-wedly-t1 px-3.5 py-2 min-h-[44px] text-wedly-section placeholder:text-wedly-muted hover:border-wedly-bd-blue ${LARGE_FOCUS} transition-colors disabled:bg-wedly-bg-gray/40 disabled:text-wedly-muted`,
   // 시안: 초점이 가도 테두리 색은 그대로(윤곽만), 틀린 칸은 마우스를 올려도 빨간 테두리.
   inputOk: "border-wedly-bd",
@@ -213,7 +217,7 @@ const LARGE: PanelStyles = {
   rowFieldTitle: "text-wedly-section font-semibold text-wedly-t1",
   addBtn: `${LARGE_BTN} font-semibold justify-self-start bg-white border border-dashed border-wedly-bd-blue text-wedly-accent-ink hover:bg-wedly-bg-gray`,
   foot: "px-6 py-3.5 border-t border-wedly-bd bg-wedly-bg-gray/30 flex flex-col gap-2 shrink-0",
-  msgBox: "m-0 rounded-lg px-3 py-2 text-wedly-sub whitespace-pre-line break-words",
+  msgBox: "m-0 rounded-lg px-3 py-2 text-wedly-sub whitespace-pre-line",
   btnSecondary: `${LARGE_BTN} font-medium bg-white text-wedly-t2 border border-wedly-bd hover:bg-wedly-bg-gray`,
   btnPrimary: `${LARGE_BTN} font-semibold min-w-[120px] bg-wedly-accent text-white hover:bg-wedly-accent-hover`,
 };

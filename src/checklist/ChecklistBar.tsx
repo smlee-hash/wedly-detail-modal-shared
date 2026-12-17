@@ -119,7 +119,7 @@ export function ChecklistBar({ config, state, subText, reportFailed, second, tri
               </span>
             )}
           </span>
-          <span className={`text-wedly-sub break-keep break-words min-w-0 ${subTone(state, reportFailed)}`}>{subText}</span>
+          <span className={`text-wedly-sub min-w-0 ${subTone(state, reportFailed)}`}>{subText}</span>
         </span>
       </span>
       {isNew && (
