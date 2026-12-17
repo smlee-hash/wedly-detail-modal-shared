@@ -152,6 +152,16 @@ describe("정책자금 창 — 막·차림표·ESC", () => {
     expect(items.map((b) => b.textContent?.trim())).toEqual(["PDF 다운로드", "인쇄"]);
     for (const b of items) expect(b.className.split(/\s+/)).toEqual(expect.arrayContaining(["font-semibold", "text-wedly-navy"]));
   });
+
+  it("사진 단추와 × 는 마우스를 올려도 바탕·글자색이 시안 그대로다", async () => {
+    await openBar("hover-keep");
+    const photo = button("사진·PDF로 채우기").className.split(/\s+/);
+    expect(photo).toContain("bg-wedly-bg-blue/25");
+    expect(photo.filter((c) => c.startsWith("hover:"))).toEqual([]);
+    const x = document.body.querySelector('[role="dialog"] button[aria-label="닫기"]')!.className.split(/\s+/);
+    expect(x).toContain("hover:bg-wedly-bg-gray");
+    expect(x).not.toContain("hover:text-wedly-t1");
+  });
 });
 
 describe("정책자금 창 — 알림 줄", () => {
@@ -205,6 +215,8 @@ describe("기업인증 창은 지금 그대로", () => {
   it("막을 누르면 닫히고 윗줄 단추에 그림이 있다", async () => {
     await openBar("cert-backdrop", fakeClient("cert"), "cert");
     expect(button("PDF · 인쇄").querySelectorAll("svg").length).toBe(2);
+    expect(button("사진·PDF로 채우기").className.split(/\s+/)).toEqual(expect.arrayContaining(["bg-wedly-bg-blue/40", "hover:bg-wedly-bg-blue/70"]));
+    expect(document.body.querySelector('[role="dialog"] button[aria-label="닫기"]')!.className.split(/\s+/)).toContain("hover:text-wedly-t1");
     await click(dialog()!.parentElement!);
     expect(dialog()).toBeNull();
   });
