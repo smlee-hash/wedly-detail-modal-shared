@@ -48,8 +48,10 @@ describe("한 줄 답의 빨간 글 자리", () => {
     expect(errParentClass(render("normal"))).toBe(panelStyles("normal").qBody);
   });
 
-  it("큰 창 질문 글은 낱말 중간에서 줄을 바꾸지 않는다", () => {
-    expect(panelStyles("large").qSay.split(/\s+/)).toContain("break-keep");
+  it("큰 창 질문 글은 낱말 중간에서 줄을 바꾸지 않는다(창 뿌리의 keep-all 을 물려받음)", () => {
+    expect(panelStyles("large").dialog.split(/\s+/)).toContain("break-keep");
+    expect(panelStyles("large").qSay.split(/\s+/)).not.toContain("break-words");
+    expect(panelStyles("normal").dialog.split(/\s+/)).not.toContain("break-keep");
     expect(panelStyles("normal").qSay.split(/\s+/)).not.toContain("break-keep");
   });
 });

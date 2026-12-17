@@ -10,6 +10,9 @@ import { ChecklistPanel } from "./ChecklistPanel";
 
 export type ChecklistBarEntry = { kind: ChecklistKind; client: ChecklistClient };
 
+/** 바 글의 줄바꿈 — 승인 시안 body{word-break:keep-all;overflow-wrap:anywhere}. 낱말 가운데서 끊지 않고, 끊을 곳이 없는 긴 글만 아무 데서나 끊는다. */
+const KEEP_WORDS = "break-keep [overflow-wrap:anywhere]";
+
 type BarsProps = { row: Record<string, unknown>; entries: readonly ChecklistBarEntry[] };
 
 /** 업체마다 새로 그린다 — 업체가 바뀌면 열린 창·적던 답·늦게 온 응답이 다음 업체에 남지 않는다. */
@@ -45,7 +48,7 @@ function BarGroup({ row, entries }: BarsProps) {
   );
 
   return (
-    <div className={entries.length > 1 ? "grid grid-cols-1 min-[681px]:grid-cols-2" : "grid grid-cols-1"}>
+    <div className={`grid grid-cols-1 ${entries.length > 1 ? "min-[681px]:grid-cols-2" : ""} ${KEEP_WORDS}`}>
       {entries.map((entry, index) => (
         <ChecklistPanel
           key={entry.kind}
