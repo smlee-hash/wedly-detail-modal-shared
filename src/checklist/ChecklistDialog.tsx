@@ -53,7 +53,7 @@ function SheetMenu({ p }: { p: PanelController }) {
           </svg>
         )}
         <span className="min-w-0">
-          <span className="block font-semibold leading-tight text-wedly-navy">PDF 다운로드</span>
+          <span className={`block font-semibold text-wedly-navy${icons ? " leading-tight" : ""}`}>PDF 다운로드</span>
           {styles.menuNote && <span className={styles.menuNote}>질문지 PDF 파일 저장</span>}
         </span>
       </button>
@@ -69,7 +69,7 @@ function SheetMenu({ p }: { p: PanelController }) {
       >
         {icons && <PrintIcon size={15} className="shrink-0 text-wedly-t2" />}
         <span className="min-w-0">
-          <span className="block font-semibold leading-tight text-wedly-navy">인쇄</span>
+          <span className={`block font-semibold text-wedly-navy${icons ? " leading-tight" : ""}`}>인쇄</span>
           {styles.menuNote && <span className={styles.menuNote}>종이 질문지 바로 출력</span>}
         </span>
       </button>
