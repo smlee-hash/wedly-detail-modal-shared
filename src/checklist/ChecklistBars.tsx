@@ -1,0 +1,65 @@
+"use client";
+
+// 체크리스트 바 묶음(노션 NO.1003) — 종류마다 바 하나, 창은 한 번에 하나만 연다.
+// 한 종류를 저장하면 나머지 종류만 서버 기록을 다시 읽는다(지방세·4대보험 체납 두 칸을 함께 쓰기 때문).
+import { useCallback, useState } from "react";
+import type { ChecklistClient } from "./client";
+import { CHECKLIST_KIND_CONFIG } from "./kinds";
+import type { ChecklistKind } from "./types";
+import { ChecklistPanel } from "./ChecklistPanel";
+
+export type ChecklistBarEntry = { kind: ChecklistKind; client: ChecklistClient };
+
+type BarsProps = { row: Record<string, unknown>; entries: readonly ChecklistBarEntry[] };
+
+/** 업체마다 새로 그린다 — 업체가 바뀌면 열린 창·적던 답·늦게 온 응답이 다음 업체에 남지 않는다. */
+export function ChecklistBars({ row, entries }: BarsProps) {
+  if (entries.length === 0) return null;
+  const company = [String(row._id ?? ""), ...entries.map((entry) => entry.client.biznoOfRow(row))].join("|");
+  return <BarGroup key={company} row={row} entries={entries} />;
+}
+
+function BarGroup({ row, entries }: BarsProps) {
+  const [openKind, setOpenKind] = useState<ChecklistKind | null>(null);
+  const [refreshers] = useState(() => new Map<ChecklistKind, () => void>());
+
+  // 사람이 누른 것은 바로 연다. 임시 저장 때문에 저절로 열리는 것(auto)은 이미 열린 창이 있으면 양보한다.
+  const requestOpen = useCallback((kind: ChecklistKind, how: "auto" | "user") => {
+    setOpenKind((cur) => (how === "user" ? kind : (cur ?? kind)));
+  }, []);
+  const onClose = useCallback((kind: ChecklistKind) => {
+    setOpenKind((cur) => (cur === kind ? null : cur));
+  }, []);
+  const register = useCallback(
+    (kind: ChecklistKind, refresh: (() => void) | null) => {
+      if (refresh) refreshers.set(kind, refresh);
+      else refreshers.delete(kind);
+    },
+    [refreshers],
+  );
+  const onSaved = useCallback(
+    (kind: ChecklistKind) => {
+      for (const [other, refresh] of refreshers) if (other !== kind) refresh();
+    },
+    [refreshers],
+  );
+
+  return (
+    <div className={entries.length > 1 ? "grid grid-cols-1 min-[681px]:grid-cols-2" : "grid grid-cols-1"}>
+      {entries.map((entry, index) => (
+        <ChecklistPanel
+          key={entry.kind}
+          row={row}
+          config={CHECKLIST_KIND_CONFIG[entry.kind]}
+          client={entry.client}
+          open={openKind === entry.kind}
+          second={index === 1}
+          requestOpen={requestOpen}
+          onClose={onClose}
+          onSaved={onSaved}
+          register={register}
+        />
+      ))}
+    </div>
+  );
+}

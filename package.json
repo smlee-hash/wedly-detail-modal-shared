@@ -8,6 +8,8 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./checklist": "./src/checklist/index.ts",
+    "./checklist/core": "./src/checklist/core.ts",
     "./styles": "./src/styles.css"
   },
   "files": [
