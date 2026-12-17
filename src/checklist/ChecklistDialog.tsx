@@ -158,6 +158,7 @@ function HeaderFields({ p, spec, form }: { p: PanelController; spec: ChecklistSp
               <input
                 id={inputId}
                 type={id === "phone" ? "tel" : "text"}
+                inputMode={id === "phone" ? "tel" : undefined}
                 maxLength={40}
                 value={form[id]}
                 disabled={busy !== null}
