@@ -144,6 +144,14 @@ describe("정책자금 창 — 막·차림표·ESC", () => {
     expect(button("PDF · 인쇄 ▾").querySelector("svg")).toBeNull();
     expect(document.body.querySelector('[role="menu"] svg')).toBeNull();
   });
+
+  it("차림표 줄은 남색 굵은 글이다", async () => {
+    await openBar("menu-items");
+    await click(button("PDF · 인쇄 ▾"));
+    const items = [...document.body.querySelectorAll('[role="menu"] [role="menuitem"]')];
+    expect(items.map((b) => b.textContent?.trim())).toEqual(["PDF 다운로드", "인쇄"]);
+    for (const b of items) expect(b.className.split(/\s+/)).toEqual(expect.arrayContaining(["font-semibold", "text-wedly-navy"]));
+  });
 });
 
 describe("정책자금 창 — 알림 줄", () => {
