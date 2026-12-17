@@ -178,6 +178,7 @@ it("종류별 이름표·단추 글", () => {
     savedMessage: "저장했습니다. 기업인증 리포트는 2분쯤 뒤 첨부 파일에 붙습니다.",
     pdfName: "기업인증 질문 리스트",
     fill: "replace",
+    dialog: "classic",
   });
   expect(CHECKLIST_KIND_CONFIG["policy-fund"]).toEqual({
     kind: "policy-fund",
@@ -188,5 +189,6 @@ it("종류별 이름표·단추 글", () => {
     savedMessage: "저장했습니다.",
     pdfName: "정책자금 체크리스트",
     fill: "merge",
+    dialog: "preview",
   });
 });

@@ -20,9 +20,7 @@ export type RowsQuestion = ChecklistQuestion & { list: string; fields: Checklist
 /** 글자 하나를 저장 값으로 바꾼 결과 — 틀렸으면 error 에 쉬운 글이 있다. */
 export type ParsedText = { value: ChecklistValue; error?: string };
 
-const MIN_YEAR = 1950;
 const MSG_MONTH = "년은 네 자리, 월은 1~12로 적어 주세요.";
-const MSG_MONTH_FUTURE = "이번 달까지만 적을 수 있습니다.";
 const MSG_NUMBER = "숫자로 적어 주세요.";
 
 export function isRowsQuestion(q: ChecklistQuestion): q is RowsQuestion {
@@ -209,25 +207,23 @@ export function parseCountText(text: string, spec: { min?: number; max?: number 
   return { value: null, error: `${range} 사이 숫자로 적어 주세요.` };
 }
 
-/** 월 글자 → 저장 값. 두 자리 월("2023-05")로 맞추고, 월을 비우면 해만("2023") 담는다. today 는 한국 기준 YYYY-MM-DD. */
-function parseMonth(text: string, today: string): ParsedText {
-  const m = /^(\d{4})(?:-(\d{1,2}))?$/.exec(text);
-  const thisYear = Number(today.slice(0, 4));
-  const year = m ? Number(m[1]) : NaN;
+/**
+ * 월 글자 → 저장 값. 두 자리 월("2023-05")로 맞추고, 월을 비우면 해만("2023") 담는다.
+ * 승인 시안(노션 NO.1003) 그대로 년은 1900~2099, 월은 1~12만 본다 — 앞으로의 달은 막지 않는다.
+ */
+function parseMonth(text: string): ParsedText {
+  const m = /^((?:19|20)\d\d)(?:-(\d{1,2}))?$/.exec(text);
   const month = m && m[2] !== undefined ? Number(m[2]) : null;
-  if (!m || year < MIN_YEAR || year > thisYear || (month !== null && (month < 1 || month > 12))) {
-    return { value: null, error: MSG_MONTH };
-  }
-  if (month !== null && year === thisYear && month > Number(today.slice(5, 7))) return { value: null, error: MSG_MONTH_FUTURE };
+  if (!m || (month !== null && (month < 1 || month > 12))) return { value: null, error: MSG_MONTH };
   return { value: month === null ? m[1] : `${m[1]}-${String(month).padStart(2, "0")}` };
 }
 
-function parseField(f: ChecklistRowField, raw: string, today: string): ParsedText {
+function parseField(f: ChecklistRowField, raw: string): ParsedText {
   const text = raw.replace(/\s+/g, " ").trim();
   if (text === "") return { value: null };
   if (f.type === "one") return { value: (f.options ?? []).some((o) => o.value === text) ? text : null };
   if (f.type === "int") return parseCountText(text, f, "policy-fund");
-  return parseMonth(text, today);
+  return parseMonth(text);
 }
 
 /**
@@ -238,12 +234,11 @@ export function storedRowFromForm(
   q: RowsQuestion,
   line: FormRow,
   index: number,
-  today: string,
 ): { row: ChecklistRow; errors: ChecklistFieldError[] } {
   const row: ChecklistRow = {};
   const errors: ChecklistFieldError[] = [];
   for (const f of q.fields) {
-    const parsed = parseField(f, line[f.id] ?? "", today);
+    const parsed = parseField(f, line[f.id] ?? "");
     row[f.id] = parsed.error === undefined ? parsed.value : null;
     if (parsed.error !== undefined) errors.push({ field: rowErrorKey(q, index, f.id), message: parsed.error });
   }
@@ -254,13 +249,12 @@ export function storedRowFromForm(
 export function storedRowsFromForm(
   q: RowsQuestion,
   lines: FormRow[] | undefined,
-  today: string,
 ): { rows: ChecklistRow[]; errors: ChecklistFieldError[] } {
   const rows: ChecklistRow[] = [];
   const errors: ChecklistFieldError[] = [];
   (lines ?? []).forEach((line, index) => {
     if (isBlankFormRow(q, line)) return;
-    const stored = storedRowFromForm(q, line, index, today);
+    const stored = storedRowFromForm(q, line, index);
     rows.push(stored.row);
     errors.push(...stored.errors);
   });

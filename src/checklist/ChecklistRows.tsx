@@ -8,7 +8,6 @@ import type { PanelStyles } from "./panel-styles";
 import type { ChecklistForm } from "./form-state";
 import {
   addRow,
-  cleanCountText,
   joinMonth,
   pickRowOption,
   removeRow,
@@ -19,7 +18,8 @@ import {
   type RowsQuestion,
 } from "./rows";
 
-export type EditFn = (keys: readonly string[], fn: (f: ChecklistForm) => ChecklistForm) => void;
+/** how 「pick」 = 선택지·네모를 고른 손길 — 승인 시안 창은 이때만 알림 줄을 지운다. */
+export type EditFn = (keys: readonly string[], fn: (f: ChecklistForm) => ChecklistForm, how?: "pick") => void;
 
 /** 질문 칸들이 함께 받는 값 — 화면 상태는 부르는 쪽(훅)이 갖는다. */
 export type QuestionCtx = {
@@ -29,7 +29,7 @@ export type QuestionCtx = {
   /** 저장·읽기 중이면 모든 입력과 줄 단추를 잠근다. */
   busy: boolean;
   styles: PanelStyles;
-  /** 숫자 칸이 쉼표·빈칸을 빼 주고 자릿수·폭을 질문의 max 로 정하는가. */
+  /** 숫자 칸이 숫자 아닌 글자를 바로 지우고(최대 8자리) 폭을 질문의 max 로 정하는가 — 정책자금 승인 시안. */
   digitsOnly: boolean;
   byField: Record<string, string>;
   uid: string;
@@ -39,6 +39,8 @@ export type QuestionCtx = {
 };
 
 const DEFAULT_DIGITS = 3;
+/** 승인 시안의 숫자 칸 최대 자릿수(maxlength 8) — 1000 을 넘는 신용점수도 적은 뒤 저장 때 빨간 글로 알린다. */
+const MAX_DIGITS = 8;
 const WIDE_MAX = 9999;
 
 export function onlyDigits(text: string): string {
@@ -66,27 +68,24 @@ type IntInputProps = {
 };
 
 /**
- * 숫자 칸 하나 — 기업인증은 지금 그대로(3자리·76px·글자 거르지 않음), 정책자금은 max 자릿수·폭 76/104px·쉼표와 빈칸만 뺀다.
- * 정책자금 칸에는 maxLength 를 주지 않는다 — 브라우저가 「1,000,000」을 먼저 잘라 다른 숫자가 된다. 자릿수를 넘으면 앞 값을 둔다.
- * 숫자 아닌 글자가 섞인 글은 그대로 보여 주고 저장 때 빨간 글로 알린다(cleanCountText).
+ * 숫자 칸 하나 — 기업인증은 지금 그대로(3자리·76px·글자 거르지 않음), 정책자금은 승인 시안대로 숫자 아닌 글자를 바로 지우고 8자리까지·폭 76/104px.
+ * 정책자금 칸에는 maxLength 를 주지 않는다 — 브라우저가 「1,000,000」을 먼저 잘라 다른 숫자가 된다. 글자를 지운 뒤 8자리를 넘으면 앞 값을 둔다.
  */
 export function IntInput({ styles, digitsOnly, value, max, disabled, bad, errId, onText }: IntInputProps) {
-  const digits = digitsOnly && max !== undefined ? String(max).length : null;
   const width = digitsOnly && max !== undefined && max > WIDE_MAX ? "w-[104px]" : "w-[76px]";
   return (
     <input
       type="text"
       inputMode="numeric"
       autoComplete="off"
-      maxLength={digits === null ? DEFAULT_DIGITS : undefined}
+      maxLength={digitsOnly ? undefined : DEFAULT_DIGITS}
       value={value}
       disabled={disabled}
       aria-invalid={bad}
       aria-describedby={bad ? errId : undefined}
       onChange={(e) => {
-        const next = digitsOnly ? cleanCountText(e.target.value) : e.target.value;
-        const tooLong = digits !== null && next.length > digits && onlyDigits(next) === next;
-        if (!tooLong) onText(next);
+        const next = digitsOnly ? onlyDigits(e.target.value) : e.target.value;
+        if (!digitsOnly || next.length <= MAX_DIGITS) onText(next);
       }}
       className={`${styles.input} ${bad ? styles.inputBad : styles.inputOk} ${width} text-right`}
     />
@@ -108,7 +107,7 @@ function RowOne({ q, index, field, line, ctx }: CellProps) {
             type="button"
             aria-pressed={on}
             disabled={busy}
-            onClick={() => edit(keys, (f) => pickRowOption(f, q, index, field.id, opt.value))}
+            onClick={() => edit(keys, (f) => pickRowOption(f, q, index, field.id, opt.value), "pick")}
             className={on ? styles.chipOn : styles.chipOff}
           >
             {opt.label}
@@ -119,8 +118,9 @@ function RowOne({ q, index, field, line, ctx }: CellProps) {
   );
 }
 
+/** 년·월 칸 — 정책자금 승인 시안은 큰 창의 숫자 칸 최소 폭(76px)이 년·월에도 걸려 둘 다 76px 이다. */
 function RowMonth({ q, index, field, line, ctx, bad, errId }: CellProps & { bad: boolean; errId: string }) {
-  const { busy, styles, edit } = ctx;
+  const { busy, styles, digitsOnly, edit } = ctx;
   const keys = [rowErrorKey(q, index, field.id), q.list];
   const { year, month } = splitMonth(line[field.id] ?? "");
   const cls = `${styles.input} ${bad ? styles.inputBad : styles.inputOk} text-right`;
@@ -141,7 +141,7 @@ function RowMonth({ q, index, field, line, ctx, bad, errId }: CellProps & { bad:
         aria-invalid={bad}
         aria-describedby={bad ? errId : undefined}
         onChange={(e) => put(e.target.value, month)}
-        className={`${cls} w-[64px]`}
+        className={`${cls} ${digitsOnly ? "w-[76px]" : "w-[64px]"}`}
       />
       <span>년</span>
       <input
@@ -155,7 +155,7 @@ function RowMonth({ q, index, field, line, ctx, bad, errId }: CellProps & { bad:
         aria-invalid={bad}
         aria-describedby={bad ? errId : undefined}
         onChange={(e) => put(year, e.target.value)}
-        className={`${cls} w-[48px]`}
+        className={`${cls} ${digitsOnly ? "w-[76px]" : "w-[48px]"}`}
       />
       <span>월</span>
     </span>
