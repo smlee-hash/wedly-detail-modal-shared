@@ -261,6 +261,8 @@ describe("정책자금 2판 — 머리 칸·밑줄 글 칸·빌린 돈 줄", () 
     await openBar("head", savingClient(sent));
     expect(dialog()!.querySelector('input[type="date"]')).toBeNull();
     expect(headInput("연락처").type).toBe("tel");
+    expect(headInput("연락처").inputMode).toBe("tel");
+    expect(headInput("사무장").inputMode).toBe("");
     await type(headInput("사무장"), "김사무");
     await type(headInput("성명"), "홍길동");
     await type(headInput("직책"), "대표");
