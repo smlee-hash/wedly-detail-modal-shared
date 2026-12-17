@@ -66,6 +66,22 @@ describe("저장 알림 줄", () => {
     expect(notice()).toBe("");
   });
 
+  it("저장 응답을 기다리는 동안 닫았다가 다시 열어도 「저장했습니다.」가 없다", async () => {
+    let finish: () => void = () => {};
+    const client = fakeClient();
+    const save = client.saveChecklist;
+    client.saveChecklist = (...args) => new Promise((done) => (finish = () => done(save(...args))));
+    await act(async () => root.render(<ChecklistBars row={{ _id: "notice-slow" }} entries={[{ kind: "policy-fund", client }]} />));
+    await click(document.body.querySelector<HTMLButtonElement>("button[aria-haspopup]")!);
+    await click(button("아니오"));
+    await click(button("저장"));
+    await click(button("닫기"));
+    await act(async () => finish());
+    await click(document.body.querySelector<HTMLButtonElement>("button[aria-haspopup]")!);
+    expect(document.body.querySelectorAll('[role="dialog"]').length).toBe(1);
+    expect(notice()).toBe("");
+  });
+
   it("저장 뒤 답을 또 고르면 「저장했습니다.」가 사라진다", async () => {
     await openAndSave("notice-edit");
     await click(button("예"));
