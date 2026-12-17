@@ -3,7 +3,7 @@
 // 질문 글·선택지 글·칸 이름은 모두 spec(when·set·options)에서 읽는다 — 이 파일에는 적지 않는다.
 // form-state 가 이 파일의 함수를 값으로 가져오므로, 이 파일은 form-state 를 타입으로만 가져온다(순환 방지).
 import type { ChecklistForm } from "./form-state";
-import { isQuestionShown, openWhenRows } from "./rows";
+import { openWhenRows } from "./rows";
 import type { ChecklistOption, ChecklistQuestion, ChecklistSpec, ChecklistValue } from "./types";
 
 type Values = Record<string, ChecklistValue>;
@@ -61,17 +61,14 @@ function leadFor(spec: ChecklistSpec, w: FollowMany, values: Values): string | n
 /**
  * 함께 쓰는 칸이 실제로 바뀐 뒤 — 바뀐 칸이 있는 이어지는 질문의 앞 질문 답을 칸 값에 맞춘다.
  * 바뀌지 않은 칸의 이어지는 질문은 건드리지 않아, 사용자가 누르고 아직 저장하지 않은 답이 남는다.
- * 답이 지워지기만 했으면(모두 빈칸) 「예」는 둔다 — 무엇이 밀렸는지만 다시 고르면 된다.
+ * 다른 체크리스트가 답을 지우기만 해서 켜진 칸이 하나도 없으면 앞 질문도 비운다(승인 시안 follow() 와 같다).
  * 맞출 것이 없으면 같은 폼을 돌려준다.
  */
 export function alignLeads(spec: ChecklistSpec, form: ChecklistForm, changedIds: readonly string[]): ChecklistForm {
   let values = form.values;
   for (const w of followManys(spec)) {
-    const changed = w.cells.filter((id) => changedIds.includes(id));
-    if (changed.length === 0) continue;
+    if (!w.cells.some((id) => changedIds.includes(id))) continue;
     const lead = leadFor(spec, w, values);
-    const onlyCleared = changed.every((id) => (values[id] ?? null) === null);
-    if (lead === null && onlyCleared && values[w.when.cell] === w.when.value) continue;
     if (values[w.when.cell] !== lead) values = { ...values, [w.when.cell]: lead };
   }
   return values === form.values ? form : { ...form, values };
@@ -79,15 +76,9 @@ export function alignLeads(spec: ChecklistSpec, form: ChecklistForm, changedIds:
 
 /**
  * 질문(answered)에 답한 직후 — 화면이 단추를 누른 뒤 꼭 거치는 길.
- * 1) 그 답으로 숨은 이어지는 여러 개 고르기의 「예」로 켠 칸을 비운다(「아니오」·「모름」은 둔다).
- * 2) 그 답으로 펼쳐진 이어지는 여러 줄 질문에 줄이 없으면 빈 줄 하나를 더한다.
+ * 그 답으로 펼쳐진 이어지는 여러 줄 질문에 줄이 없으면 빈 줄 하나를 더한다.
+ * 숨은 이어지는 여러 개 고르기의 체크는 지우지 않는다 — 「예」를 다시 누르면 그대로 보인다(승인 시안과 같다).
  */
 export function afterAnswer(spec: ChecklistSpec, form: ChecklistForm, answered: ChecklistQuestion): ChecklistForm {
-  let values = form.values;
-  for (const w of followManys(spec)) {
-    if (!answered.cells.includes(w.when.cell) || isQuestionShown(w, form)) continue;
-    const on = positiveCells(w, values);
-    if (on.length > 0) values = { ...values, ...Object.fromEntries(on.map((id) => [id, null])) };
-  }
-  return openWhenRows(spec, values === form.values ? form : { ...form, values }, answered);
+  return openWhenRows(spec, form, answered);
 }
