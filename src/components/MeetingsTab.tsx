@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../lib/cn";
+import { isMeetingDirty, meetingsToPersist } from "./meetings-dirty";
 
 const ORDINAL_KO = ["1차", "2차", "3차", "4차", "5차", "6차", "7차", "8차", "9차", "10차"];
 
@@ -173,21 +174,25 @@ export default function MeetingsTab({
   }, [pendingDeleteIdx]);
 
   // idx 차수가 마지막 저장 후 바뀌었는지
-  const isDirtyAt = useCallback((idx: number) => {
-    const cur = meetings[idx];
-    const sav = savedMeetings[idx];
-    if (!sav) return true; // 새로 추가된 차수
-    return JSON.stringify(cur) !== JSON.stringify(sav);
-  }, [meetings, savedMeetings]);
+  // 저장본이 없는 차수는 값이 든 경우만 변경됨 — 자동으로 채운 빈 1차 카드·손대지 않은 새 카드는 변경됨이 아님
+  const isDirtyAt = useCallback(
+    (idx: number) => isMeetingDirty(meetings[idx], savedMeetings[idx]),
+    [meetings, savedMeetings],
+  );
 
   // 한 차수 저장 → 전체 _meetings 배열을 한 번에 저장 (한 행에 묶음)
+  // 저장된 적 없는 자리의 손대지 않은 빈 카드는 같이 저장하지 않는다
   const saveOne = useCallback((idx: number) => {
     if (readOnly) return;
-    onSave(serialize(meetings));
-    setSavedMeetings(meetings);
-    setJustSavedIdx(idx);
-    window.setTimeout(() => setJustSavedIdx((cur) => (cur === idx ? null : cur)), 1500);
-  }, [onSave, meetings, readOnly]);
+    const toSave = meetingsToPersist(meetings, savedMeetings.length);
+    onSave(serialize(toSave));
+    setSavedMeetings(toSave);
+    // 저장 안 된 빈 카드가 화면에 남아 저장본과 자리가 어긋나지 않게 맞춘다 (다 비면 기존 빈 1차 카드 유지)
+    if (toSave.length > 0) setMeetings(toSave);
+    const savedIdx = Math.min(idx, toSave.length - 1);
+    setJustSavedIdx(savedIdx);
+    window.setTimeout(() => setJustSavedIdx((cur) => (cur === savedIdx ? null : cur)), 1500);
+  }, [onSave, meetings, savedMeetings, readOnly]);
 
   const updateField = (idx: number, key: keyof Meeting, value: string) => {
     if (readOnly) return;
@@ -206,8 +211,10 @@ export default function MeetingsTab({
 
   const confirmDelete = () => {
     if (pendingDeleteIdx === null) return;
-    const filtered = meetings.filter((_, i) => i !== pendingDeleteIdx);
-    setMeetings(filtered);
+    // 지울 차수를 뺀 뒤, 저장된 적 없는 자리의 손대지 않은 빈 카드도 같이 뺀다
+    const filtered = meetingsToPersist(meetings, savedMeetings.length, pendingDeleteIdx);
+    // 다 비면 기존처럼 화면에는 빈 1차 카드 하나 (저장본은 빈 배열)
+    setMeetings(filtered.length === 0 ? [{ datetime: "", memo: "", assignee: "" }] : filtered);
     setSavedMeetings(filtered);
     setJustSavedIdx(null);
     setPendingDeleteIdx(null);
