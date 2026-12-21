@@ -9,10 +9,12 @@ import { ChecklistRows, FieldError, IntInput, type QuestionCtx } from "./Checkli
 import { afterAnswer } from "./follow";
 import {
   isOptionSelected,
+  pickIntOption,
   pickOne,
   questionError,
   setIntText,
   setMonthsText,
+  setTextValue,
   splitBoldSegments,
   toggleMany,
   toggleMonthsOption,
@@ -86,21 +88,63 @@ function ManyChecks({ q, ctx, keys }: { q: ChecklistQuestion; ctx: QuestionCtx; 
 function IntBody({ q, ctx, keys, errId, bad }: { q: ChecklistQuestion; ctx: QuestionCtx; keys: readonly string[]; errId: string; bad: boolean }) {
   const { form, busy, styles, digitsOnly, edit } = ctx;
   const cellId = q.cells[0];
+  const opts = q.options ?? [];
   return (
-    <span className={styles.unit}>
-      {q.before && <span>{q.before}</span>}
-      <IntInput
-        styles={styles}
-        digitsOnly={digitsOnly}
-        value={form.intText[cellId] ?? ""}
-        max={q.max}
-        disabled={busy}
-        bad={bad}
-        errId={errId}
-        onText={(v) => edit(keys, (f) => setIntText(f, cellId, v))}
-      />
-      {q.after && <span>{q.after}</span>}
-    </span>
+    <div className="flex flex-wrap items-center gap-2.5">
+      <span className={styles.unit}>
+        {q.before && <span>{q.before}</span>}
+        <IntInput
+          styles={styles}
+          digitsOnly={digitsOnly}
+          value={form.intText[cellId] ?? ""}
+          max={q.max}
+          disabled={busy}
+          bad={bad}
+          errId={errId}
+          onText={(v) => edit(keys, (f) => setIntText(f, cellId, v))}
+        />
+        {q.after && <span>{q.after}</span>}
+      </span>
+      {opts.length > 0 && (
+        <div className={styles.qChips}>
+          {opts.map((opt) => {
+            const on = isOptionSelected(opt, form);
+            return (
+              <button
+                key={opt.label}
+                type="button"
+                aria-pressed={on}
+                disabled={busy}
+                onClick={() => edit(keys, (f) => pickIntOption(f, q, opt), "pick")}
+                className={on ? styles.chipOn : styles.chipOff}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TextBody({ q, ctx, keys, errId, bad }: { q: ChecklistQuestion; ctx: QuestionCtx; keys: readonly string[]; errId: string; bad: boolean }) {
+  const { form, busy, styles, edit } = ctx;
+  const cellId = q.cells[0];
+  const val = typeof form.values[cellId] === "string" ? (form.values[cellId] as string) : "";
+  return (
+    <input
+      type="text"
+      autoComplete="off"
+      maxLength={40}
+      placeholder={q.hint ?? ""}
+      value={val}
+      disabled={busy}
+      aria-invalid={bad}
+      aria-describedby={bad ? errId : undefined}
+      onChange={(e) => edit(keys, (f) => setTextValue(f, cellId, e.target.value))}
+      className={`${styles.input} ${bad ? styles.inputBad : styles.inputOk} w-full max-w-[360px]`}
+    />
   );
 }
 
@@ -172,6 +216,7 @@ function QuestionAnswer({ q, ctx, errId, bad }: { q: ChecklistQuestion; ctx: Que
   if (q.type === "one" && q.options) return <OptionChips q={q} ctx={ctx} keys={keys} />;
   if (q.type === "many" && q.options) return <ManyChecks q={q} ctx={ctx} keys={keys} />;
   if (q.type === "int") return <IntBody q={q} ctx={ctx} keys={keys} errId={errId} bad={bad} />;
+  if (q.type === "text") return <TextBody q={q} ctx={ctx} keys={keys} errId={errId} bad={bad} />;
   if (q.type === "months") return <MonthsBody q={q} ctx={ctx} keys={keys} errId={errId} bad={bad} />;
   if (isRowsQuestion(q)) return <ChecklistRows q={q} ctx={ctx} />;
   return null;
@@ -219,8 +264,8 @@ export function ChecklistQuestionBlock({ q, ctx, followUps = [] }: { q: Checklis
   const errId = `${ctx.uid}-${q.id}-err`;
   const errText = questionError(q, ctx.byField);
   const { styles } = ctx;
-  // 한 칸짜리 답(예·아니오, 숫자)은 큰 창에서 질문 글 오른쪽 한 줄에 놓는다. 오류는 그 답 칸 바로 아래, 이어지는 질문은 줄 아래에 들여 쓴다.
-  const inline = styles.inline && (q.type === "one" || q.type === "int") && q.cells.length === 1;
+  // 한 칸짜리 답(예·아니오, 단순 숫자)은 큰 창에서 질문 글 오른쪽 한 줄에 놓는다. 구간 칩이 붙은 숫자(신용점수)는 넉넉하게 아래 줄에 놓는다.
+  const inline = styles.inline && ((q.type === "one" && q.cells.length === 1) || (q.type === "int" && q.cells.length === 1 && !(q.options && q.options.length > 0)));
   const title = (
     <div className={inline ? `${styles.qTitle} ${styles.qLineTitle}` : styles.qTitle}>
       <span className={styles.qNo}>{q.no}</span>

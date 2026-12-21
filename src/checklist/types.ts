@@ -5,8 +5,8 @@
 export type ChecklistKind = "cert" | "policy-fund";
 
 export type ChecklistChoiceValue = "yes" | "no" | "unknown";
-export type ChecklistCellKind = "tri" | "factory" | "int" | "months" | "check" | "choice";
-export type ChecklistQuestionType = "one" | "many" | "int" | "months" | "rows";
+export type ChecklistCellKind = "tri" | "factory" | "int" | "months" | "check" | "choice" | "text";
+export type ChecklistQuestionType = "one" | "many" | "int" | "months" | "rows" | "text";
 /** 기업인증은 yes·no·unknown 과 숫자만, 정책자금은 정본에 적힌 글자 값(예: "past")도 온다. */
 export type ChecklistOptionValue = string | number;
 
@@ -21,12 +21,19 @@ export type ChecklistOption = {
   alone?: boolean;
 };
 
-/** 여러 줄 질문(rows) 한 줄 안의 칸. */
+/** 여러 줄 질문(rows) 한 줄 안의 칸 — v2.2 에서 text·one·many·int(선택지 병행)·month 모두 지원. */
+export type ChecklistRowFieldOption = {
+  label: string;
+  value: string;
+  alone?: boolean;
+};
+
 export type ChecklistRowField = {
   id: string;
   say: string;
-  type: "one" | "month" | "int";
-  options?: { label: string; value: string }[];
+  type: "text" | "one" | "many" | "int" | "month";
+  hint?: string;
+  options?: ChecklistRowFieldOption[];
   after?: string;
   min?: number;
   max?: number;
@@ -44,6 +51,9 @@ export type ChecklistQuestion = {
   after?: string;
   min?: number;
   max?: number;
+  unknown?: string;
+  hint?: string;
+  blankRows?: number;
   years?: ChecklistRange;
   months?: ChecklistRange;
   /**
@@ -94,8 +104,11 @@ export type ChecklistSpec = {
 /** tri·factory·choice 는 선택지 값, check 는 "yes" 또는 null, int 는 정수(정책자금은 "unknown" 도), months 는 총 개월 수. */
 export type ChecklistValue = string | number | null;
 
+/** 여러 줄 한 칸의 값 — text·one·month 는 글자, int 는 정수 또는 특수선택 글자("same"|"unknown"), many 는 글자 배열. */
+export type ChecklistRowValue = string | number | string[] | null;
+
 /** 저장되는 한 줄 — 칸 id → 값. 월은 "YYYY" 또는 "YYYY-MM". */
-export type ChecklistRow = Record<string, string | number | null>;
+export type ChecklistRow = Record<string, ChecklistRowValue>;
 
 export type ChecklistAnswers = {
   version: string;

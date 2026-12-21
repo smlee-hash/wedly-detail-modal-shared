@@ -1,7 +1,7 @@
 "use client";
 
-// 여러 줄 질문(rows, 정책자금)의 줄 카드와 「+ 줄 추가」(노션 NO.1003).
-// 숫자 칸·오류 글 같은 작은 부품도 여기서 낸다 — ChecklistQuestionBody 와 서로 가져오는 고리를 만들지 않으려는 것이다.
+// 여러 줄 질문(rows, 정책자금)의 줄 카드와 「+ 대출 추가」(노션 NO.1003 · NO.1051 v2.2).
+// v2.2 확장: text · one · many · int(숫자 + 그대로/모름 선택지) · month 모두 지원, 6건 제한 없이 즉시 추가·입력.
 import { useEffect, useRef, type ReactNode } from "react";
 import type { ChecklistRowField, ChecklistSpec } from "./types";
 import type { PanelStyles } from "./panel-styles";
@@ -13,7 +13,9 @@ import {
   removeRow,
   rowErrorKey,
   setRowText,
+  splitManyValues,
   splitMonth,
+  toggleRowMany,
   type FormRow,
   type RowsQuestion,
 } from "./rows";
@@ -39,7 +41,6 @@ export type QuestionCtx = {
 };
 
 const DEFAULT_DIGITS = 3;
-/** 승인 시안의 숫자 칸 최대 자릿수(maxlength 8) — 1000 을 넘는 신용점수도 적은 뒤 저장 때 빨간 글로 알린다. */
 const MAX_DIGITS = 8;
 const WIDE_MAX = 9999;
 
@@ -67,10 +68,6 @@ type IntInputProps = {
   onText: (text: string) => void;
 };
 
-/**
- * 숫자 칸 하나 — 기업인증은 지금 그대로(3자리·76px·글자 거르지 않음), 정책자금은 승인 시안대로 숫자 아닌 글자를 바로 지우고 8자리까지·폭 76/104px.
- * 정책자금 칸에는 maxLength 를 주지 않는다 — 브라우저가 「1,000,000」을 먼저 잘라 다른 숫자가 된다. 글자를 지운 뒤 8자리를 넘으면 앞 값을 둔다.
- */
 export function IntInput({ styles, digitsOnly, value, max, disabled, bad, errId, onText }: IntInputProps) {
   const width = digitsOnly && max !== undefined && max > WIDE_MAX ? "w-[104px]" : "w-[76px]";
   return (
@@ -93,6 +90,25 @@ export function IntInput({ styles, digitsOnly, value, max, disabled, bad, errId,
 }
 
 type CellProps = { q: RowsQuestion; index: number; field: ChecklistRowField; line: FormRow; ctx: QuestionCtx };
+
+function RowText({ q, index, field, line, ctx, bad, errId }: CellProps & { bad: boolean; errId: string }) {
+  const { busy, styles, edit } = ctx;
+  const keys = [rowErrorKey(q, index, field.id), q.list];
+  return (
+    <input
+      type="text"
+      autoComplete="off"
+      maxLength={40}
+      placeholder={field.hint ?? ""}
+      value={line[field.id] ?? ""}
+      disabled={busy}
+      aria-invalid={bad}
+      aria-describedby={bad ? errId : undefined}
+      onChange={(e) => edit(keys, (f) => setRowText(f, q, index, field.id, e.target.value))}
+      className={`${styles.input} ${bad ? styles.inputBad : styles.inputOk} w-full`}
+    />
+  );
+}
 
 function RowOne({ q, index, field, line, ctx }: CellProps) {
   const { busy, styles, edit } = ctx;
@@ -118,7 +134,31 @@ function RowOne({ q, index, field, line, ctx }: CellProps) {
   );
 }
 
-/** 년·월 칸 — 정책자금 승인 시안은 큰 창의 숫자 칸 최소 폭(76px)이 년·월에도 걸려 둘 다 76px 이다. */
+function RowMany({ q, index, field, line, ctx }: CellProps) {
+  const { busy, styles, edit } = ctx;
+  const keys = [rowErrorKey(q, index, field.id), q.list];
+  const picked = splitManyValues(line[field.id] ?? "");
+  return (
+    <div className={styles.chips}>
+      {(field.options ?? []).map((opt) => {
+        const on = picked.includes(opt.value);
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            aria-pressed={on}
+            disabled={busy}
+            onClick={() => edit(keys, (f) => toggleRowMany(f, q, index, field.id, opt.value), "pick")}
+            className={on ? styles.chipOn : styles.chipOff}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function RowMonth({ q, index, field, line, ctx, bad, errId }: CellProps & { bad: boolean; errId: string }) {
   const { busy, styles, digitsOnly, edit } = ctx;
   const keys = [rowErrorKey(q, index, field.id), q.list];
@@ -165,26 +205,52 @@ function RowMonth({ q, index, field, line, ctx, bad, errId }: CellProps & { bad:
 function RowInt({ q, index, field, line, ctx, bad, errId }: CellProps & { bad: boolean; errId: string }) {
   const { busy, styles, digitsOnly, edit } = ctx;
   const keys = [rowErrorKey(q, index, field.id), q.list];
+  const raw = line[field.id] ?? "";
+  const opts = field.options ?? [];
+  const isSpecial = opts.some((o) => o.value === raw);
   return (
-    <span className={styles.unit}>
-      <IntInput
-        styles={styles}
-        digitsOnly={digitsOnly}
-        value={line[field.id] ?? ""}
-        max={field.max}
-        disabled={busy}
-        bad={bad}
-        errId={errId}
-        onText={(v) => edit(keys, (f) => setRowText(f, q, index, field.id, v))}
-      />
-      {field.after && <span>{field.after}</span>}
-    </span>
+    <div className="flex flex-wrap items-center gap-2">
+      <span className={styles.unit}>
+        <IntInput
+          styles={styles}
+          digitsOnly={digitsOnly}
+          value={isSpecial ? "" : raw}
+          max={field.max}
+          disabled={busy}
+          bad={bad}
+          errId={errId}
+          onText={(v) => edit(keys, (f) => setRowText(f, q, index, field.id, v))}
+        />
+        {field.after && <span>{field.after}</span>}
+      </span>
+      {opts.length > 0 && (
+        <div className={styles.chips}>
+          {opts.map((opt) => {
+            const on = raw === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={on}
+                disabled={busy}
+                onClick={() => edit(keys, (f) => pickRowOption(f, q, index, field.id, opt.value), "pick")}
+                className={on ? styles.chipOn : styles.chipOff}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }
 
 function RowControl(props: CellProps & { bad: boolean; errId: string }): ReactNode {
   const type = props.field.type;
+  if (type === "text") return <RowText {...props} />;
   if (type === "one") return <RowOne {...props} />;
+  if (type === "many") return <RowMany {...props} />;
   if (type === "month") return <RowMonth {...props} />;
   return <RowInt {...props} />;
 }
@@ -193,7 +259,7 @@ function RowCell(props: CellProps) {
   const { q, index, field, ctx } = props;
   const base = `${ctx.uid}-${q.id}-${index}-${field.id}`;
   const errText = ctx.byField[rowErrorKey(q, index, field.id)];
-  const wide = (field.options?.length ?? 0) > 3;
+  const wide = (field.options?.length ?? 0) > 3 || field.type === "many";
   return (
     <div role="group" aria-labelledby={`${base}-t`} className={`${ctx.styles.rowField}${wide ? " min-[681px]:col-span-2" : ""}`}>
       <span id={`${base}-t`} className={ctx.styles.rowFieldTitle}>
@@ -211,11 +277,14 @@ export function ChecklistRows({ q, ctx }: { q: RowsQuestion; ctx: QuestionCtx })
   const lastRow = useRef<HTMLElement | null>(null);
   const justAdded = useRef(false);
 
-  // 더한 줄이 창 아래에 가려지지 않게 — jsdom 에는 scrollIntoView 가 없다.
+  // 더한 줄이 창 아래에 가려지지 않고 즉시 입력할 수 있게 스크롤·초점 이동(NO.1051 6건 이상 줄 추가 확정).
   useEffect(() => {
     if (!justAdded.current) return;
     justAdded.current = false;
-    lastRow.current?.scrollIntoView?.({ block: "nearest" });
+    const el = lastRow.current;
+    el?.scrollIntoView?.({ block: "nearest" });
+    const firstInput = el?.querySelector<HTMLElement>("input:not([disabled]), button[aria-pressed]:not([disabled])");
+    firstInput?.focus?.({ preventScroll: true });
   }, [lines.length]);
 
   const canAdd = lines.length < (q.maxRows ?? Infinity);

@@ -88,7 +88,11 @@ export function formFromAnswers(spec: ChecklistSpec, answers: ChecklistAnswers |
   const allowed = optionValuesByCell(spec);
 
   for (const c of spec.cells) {
-    const raw = srcValues[c.id];
+    let raw = srcValues[c.id];
+    // 구 policy-fund-v2 호환: 연체 "yes" → v2.2 "current" 자동 매핑
+    if (c.id === "credit.overdue" && raw === "yes" && allowed.get(c.id)?.has("current") && !allowed.get(c.id)?.has("yes")) {
+      raw = "current";
+    }
     values[c.id] = raw === undefined ? null : allowedValue(c, raw, allowed);
   }
 
@@ -106,8 +110,18 @@ export function formFromAnswers(spec: ChecklistSpec, answers: ChecklistAnswers |
     if (q.type === "int") {
       const id = q.cells[0];
       const v = values[id];
-      intText[id] = typeof v === "number" && Number.isInteger(v) ? String(v) : "";
-      values[id] = typeof v === "number" && Number.isInteger(v) ? v : null;
+      const allowedOpt = typeof v === "string" && (q.options ?? []).some((o) => o.set[id] === v);
+      const allowedUnknown = q.unknown !== undefined && v === "unknown";
+      if (typeof v === "number" && Number.isInteger(v)) {
+        intText[id] = String(v);
+        values[id] = v;
+      } else if (allowedOpt || allowedUnknown) {
+        intText[id] = "";
+        values[id] = v;
+      } else {
+        intText[id] = "";
+        values[id] = null;
+      }
     } else if (q.type === "months") {
       const id = q.cells[0];
       const v = values[id];
@@ -236,9 +250,28 @@ export function toggleMany(form: ChecklistForm, q: ChecklistQuestion, opt: Check
   return { ...form, values: next };
 }
 
-/** int 질문 입력 글자 바꾸기(검사는 저장·PDF 때). */
+/** int 질문 입력 글자 바꾸기 — 숫자를 적으면 함께 쓰는 구간·모름 선택을 비운다. */
 export function setIntText(form: ChecklistForm, cellId: string, text: string): ChecklistForm {
-  return { ...form, intText: { ...form.intText, [cellId]: text } };
+  const nextValues = text.trim() !== "" && typeof form.values[cellId] === "string" ? { ...form.values, [cellId]: null } : form.values;
+  return { ...form, values: nextValues, intText: { ...form.intText, [cellId]: text } };
+}
+
+/** int 질문의 구간·모름 선택지 고르기 — 선택하면 숫자 입력을 비우고, 같은 걸 다시 누르면 해제한다. */
+export function pickIntOption(form: ChecklistForm, q: ChecklistQuestion, opt: ChecklistOption): ChecklistForm {
+  const id = q.cells[0];
+  const was = isOptionSelected(opt, form);
+  const nextValues = { ...form.values };
+  nextValues[id] = was ? null : (opt.set[id] ?? null);
+  return {
+    ...form,
+    values: nextValues,
+    intText: was ? form.intText : { ...form.intText, [id]: "" },
+  };
+}
+
+/** text 질문 입력 글자 바꾸기. */
+export function setTextValue(form: ChecklistForm, cellId: string, text: string): ChecklistForm {
+  return { ...form, values: { ...form.values, [cellId]: text === "" ? null : text } };
 }
 
 /** months 질문의 년/개월 입력 — 숫자를 적으면 alone 선택지(복무 안 함 = 0)가 꺼진다. */
@@ -298,7 +331,8 @@ export function answersFromForm(spec: ChecklistSpec, form: ChecklistForm, now: D
   const errors: ChecklistFieldError[] = [];
   const today = todayKst(now);
   const policy = spec.kind === "policy-fund";
-  const head = policy ? null : headerFromForm(spec, form, today, errors);
+  const hasHeader = spec.header.length > 0;
+  const head = hasHeader ? headerFromForm(spec, form, today, errors) : null;
 
   const values: Record<string, ChecklistValue> = {};
   const rows: Record<string, ChecklistRow[]> = {};
@@ -320,12 +354,23 @@ export function answersFromForm(spec: ChecklistSpec, form: ChecklistForm, now: D
       const id = q.cells[0];
       const raw = (form.intText[id] ?? "").trim();
       if (raw === "") {
-        values[id] = null;
+        const cur = form.values[id];
+        const okOpt = typeof cur === "string" && ((q.options ?? []).some((o) => o.set[id] === cur) || (q.unknown !== undefined && cur === "unknown"));
+        values[id] = okOpt ? cur : null;
         continue;
       }
       const parsed = parseCountText(raw, q, policy ? "policy-fund" : "cert");
       if (parsed.error !== undefined) errors.push({ field: id, message: parsed.error });
       values[id] = parsed.error === undefined ? parsed.value : null;
+    } else if (q.type === "text") {
+      const id = q.cells[0];
+      const raw = typeof form.values[id] === "string" ? (form.values[id] as string).replace(/\s+/g, " ").trim() : "";
+      if (raw.length > STAFF_MAX) {
+        errors.push({ field: id, message: `${STAFF_MAX}자 이내로 적어 주세요.` });
+        values[id] = null;
+      } else {
+        values[id] = raw === "" ? null : raw;
+      }
     } else if (q.type === "months") {
       const id = q.cells[0];
       const cur = form.ymText[id] ?? { years: "", months: "" };
@@ -369,8 +414,21 @@ export function answersFromForm(spec: ChecklistSpec, form: ChecklistForm, now: D
   }
 
   if (errors.length > 0) return { ok: false, fieldErrors: errors };
-  if (!head) return { ok: true, answers: { version: spec.version, values, rows } };
-  const { checkedAt, staff, contactName, position, phone } = head;
+  if (policy) {
+    return {
+      ok: true,
+      answers: {
+        version: spec.version,
+        ...(head?.staff !== undefined ? { staff: head.staff } : {}),
+        ...(head?.contactName !== undefined ? { contactName: head.contactName } : {}),
+        ...(head?.position !== undefined ? { position: head.position } : {}),
+        ...(head?.phone !== undefined ? { phone: head.phone } : {}),
+        values,
+        rows,
+      },
+    };
+  }
+  const { checkedAt, staff, contactName, position, phone } = head ?? headerFromForm(spec, form, today, errors);
   return {
     ok: true,
     answers: {

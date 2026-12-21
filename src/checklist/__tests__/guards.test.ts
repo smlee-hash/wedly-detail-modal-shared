@@ -44,14 +44,17 @@ describe("isChecklistSpec — 정책자금", () => {
     expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "int", max: "9" }] }))).toBe(false);
     const twice = { id: "a", say: "가", type: "month" };
     expect(isChecklistSpec(policyWith("loans", { fields: [twice, twice] }))).toBe(false);
-    // 3판에는 글자 칸이 없다 — 받으면 화면이 그리지 못한다
-    expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "text" }] }))).toBe(false);
+    // v2.2부터 글자 칸(text)은 허용한다(금융사·기관명 입력용) — 단 maxLength 모양이 틀리면 거절한다
+    expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "text" }] }))).toBe(true);
+    expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "text", maxLength: 0 }] }))).toBe(false);
   });
 
-  it("「모름」 칸(unknown)이 붙은 숫자 칸은 3판에 없으므로 거절한다", () => {
+  it("「모름」 칸(unknown)은 일반 숫자 질문에서만 문자열로 허용하고, 행 숫자 칸은 options만 허용한다", () => {
     expect(isChecklistSpec(policyWith("score", { unknown: 1 }))).toBe(false);
-    expect(isChecklistSpec(policyWith("score", { unknown: "모름" }))).toBe(false);
+    expect(isChecklistSpec(policyWith("score", { unknown: "모름" }))).toBe(true);
     expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "int", unknown: "모름" }] }))).toBe(false);
+    expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "int", unknown: 1 }] }))).toBe(false);
+    expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "int", options: [{ label: "모름", value: "unknown" }] }] }))).toBe(true);
     expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "int", min: 0, max: 9 }] }))).toBe(true);
   });
 
@@ -184,16 +187,16 @@ describe("parseChecklistAnswers", () => {
     expect(parseChecklistAnswers(answers)).toEqual(answers);
   });
 
-  it("줄·칸의 모양이 틀린 값은 뺀다", () => {
+  it("줄·칸의 모양이 틀린 값은 빼고, v2.2 중복 선택 배열(string[])은 보존한다", () => {
     const parsed = parseChecklistAnswers({
       version: "policy-fund-v1",
       values: { "credit.score": { a: 1 }, "loan.has": "가".repeat(41), "arrears.localTax": "yes" },
-      rows: { loans: [{ borrowed: 5, place: ["x"], left: Number.NaN }, "줄 아님"], bad: "목록 아님" },
+      rows: { loans: [{ borrowed: 5, nature: ["credit", "facility"], badArr: [1], badObj: { x: 1 }, left: Number.NaN }, "줄 아님"], bad: "목록 아님" },
     });
     expect(parsed).toEqual({
       version: "policy-fund-v1",
       values: { "arrears.localTax": "yes" },
-      rows: { loans: [{ borrowed: 5 }] },
+      rows: { loans: [{ borrowed: 5, nature: ["credit", "facility"] }] },
     });
   });
 

@@ -1,5 +1,5 @@
 // 여러 줄 질문(rows, 정책자금)의 폼 조작과 줄 ↔ 저장 값 변환(순수 모듈, React 없음).
-// 폼의 줄은 모든 칸을 글자로 둔다 — 빈칸 "", 월은 화면에 적은 그대로("2023-5").
+// 폼의 줄은 모든 칸을 글자로 둔다 — 빈칸 "", 월은 "YYYY-MM", many(중복 선택)는 쉼표로 잇는다("credit,facility").
 // form-state 가 이 파일의 함수를 값으로 가져오므로, 이 파일은 form-state 를 타입으로만 가져온다(순환 방지).
 import { isRecord } from "./guards";
 import type { ChecklistForm } from "./form-state";
@@ -9,6 +9,7 @@ import type {
   ChecklistQuestion,
   ChecklistRow,
   ChecklistRowField,
+  ChecklistRowValue,
   ChecklistSpec,
   ChecklistValue,
 } from "./types";
@@ -19,9 +20,12 @@ export type FormRow = Record<string, string>;
 export type RowsQuestion = ChecklistQuestion & { list: string; fields: ChecklistRowField[] };
 /** 글자 하나를 저장 값으로 바꾼 결과 — 틀렸으면 error 에 쉬운 글이 있다. */
 export type ParsedText = { value: ChecklistValue; error?: string };
+export type ParsedRowField = { value: ChecklistRowValue; error?: string };
 
+const ROW_TEXT_MAX = 40;
 const MSG_MONTH = "년은 네 자리, 월은 1~12로 적어 주세요.";
 const MSG_NUMBER = "숫자로 적어 주세요.";
+const MSG_TEXT_MAX = `${ROW_TEXT_MAX}자 이내로 적어 주세요.`;
 
 export function isRowsQuestion(q: ChecklistQuestion): q is RowsQuestion {
   return q.type === "rows" && typeof q.list === "string" && Array.isArray(q.fields);
@@ -48,6 +52,12 @@ export function isRowErrorField(rowQuestions: readonly RowsQuestion[], field: st
 /** 빈 줄 — 모든 칸이 공백뿐이다. */
 export function isBlankFormRow(q: RowsQuestion, row: FormRow): boolean {
   return q.fields.every((f) => (row[f.id] ?? "").trim() === "");
+}
+
+/** 쉼표로 이어 둔 many 폼 글자를 선택 목록으로 나눈다. */
+export function splitManyValues(text: string): string[] {
+  if (!text) return [];
+  return text.split(",").map((s) => s.trim()).filter(Boolean);
 }
 
 // ---- 폼 조작 ----------------------------------------------------------------
@@ -114,9 +124,27 @@ export function setRowText(form: ChecklistForm, q: ChecklistQuestion, i: number,
   return editRow(form, q, i, fieldId, () => text);
 }
 
-/** 선택지 고르기 — 같은 값을 다시 누르면 비운다. */
+/** 단일 선택지(one) 또는 숫자 칸 특수선택(int options: 그대로/모름) 고르기 — 같은 값을 다시 누르면 비운다. */
 export function pickRowOption(form: ChecklistForm, q: ChecklistQuestion, i: number, fieldId: string, value: string): ChecklistForm {
-  return editRow(form, q, i, fieldId, (cur, field) => (field.type !== "one" ? cur : cur === value ? "" : value));
+  return editRow(form, q, i, fieldId, (cur, field) => {
+    if (field.type !== "one" && !(field.type === "int" && (field.options ?? []).some((o) => o.value === value))) return cur;
+    return cur === value ? "" : value;
+  });
+}
+
+/** 중복 선택지(many) 토글 — alone 선택지(모름)는 다른 선택지와 배타적으로 동작한다. */
+export function toggleRowMany(form: ChecklistForm, q: ChecklistQuestion, i: number, fieldId: string, value: string): ChecklistForm {
+  return editRow(form, q, i, fieldId, (cur, field) => {
+    if (field.type !== "many") return cur;
+    const opts = field.options ?? [];
+    const target = opts.find((o) => o.value === value);
+    if (!target) return cur;
+    const picked = splitManyValues(cur);
+    if (picked.includes(value)) return picked.filter((v) => v !== value).join(",");
+    if (target.alone) return value;
+    const aloneVals = new Set(opts.filter((o) => o.alone).map((o) => o.value));
+    return [...picked.filter((v) => !aloneVals.has(v)), value].join(",");
+  });
 }
 
 /** "2023-05" → 년 "2023"·월 "05". 적다 만 글자도 그대로 나눈다. */
@@ -149,9 +177,37 @@ export function dropBlankRows(spec: ChecklistSpec, form: ChecklistForm): Checkli
 
 // ---- 답 ↔ 폼 줄 변환 ------------------------------------------------------------
 
+/** 구 v2 명의("대표님"/"회사")와 한글 년·월("2023년 5월") 호환 읽기. */
+function normalizeLegacyMonthText(v: string): string {
+  const t = v.trim();
+  const mFull = /^(\d{4})\s*(?:[-./년])\s*(\d{1,2})\s*월?$/.exec(t);
+  if (mFull) return `${mFull[1]}-${String(Number(mFull[2])).padStart(2, "0")}`;
+  const mYear = /^(\d{4})\s*년?$/.exec(t);
+  if (mYear) return mYear[1];
+  return t;
+}
+
 function textOfStored(f: ChecklistRowField, v: unknown): string {
-  if (f.type === "one") return typeof v === "string" && (f.options ?? []).some((o) => o.value === v) ? v : "";
-  if (f.type === "int") return typeof v === "number" && Number.isInteger(v) ? String(v) : "";
+  if (f.type === "one") {
+    if (typeof v !== "string") return "";
+    if ((f.options ?? []).some((o) => o.value === v)) return v;
+    if (f.id === "who") {
+      if (/대표|개인/.test(v) && (f.options ?? []).some((o) => o.value === "owner")) return "owner";
+      if (/회사|법인/.test(v) && (f.options ?? []).some((o) => o.value === "company")) return "company";
+    }
+    return "";
+  }
+  if (f.type === "many") {
+    const allowed = new Set((f.options ?? []).map((o) => o.value));
+    const arr = Array.isArray(v) ? v : typeof v === "string" ? splitManyValues(v) : [];
+    return arr.filter((x): x is string => typeof x === "string" && allowed.has(x)).join(",");
+  }
+  if (f.type === "int") {
+    if (typeof v === "number" && Number.isInteger(v)) return String(v);
+    if (typeof v === "string" && (f.options ?? []).some((o) => o.value === v)) return v;
+    return "";
+  }
+  if (f.type === "month") return typeof v === "string" ? normalizeLegacyMonthText(v) : "";
   return typeof v === "string" ? v : "";
 }
 
@@ -189,7 +245,6 @@ export function cleanFormRows(q: RowsQuestion, raw: unknown): FormRow[] {
 
 /**
  * 숫자 칸에 적거나 붙여 넣은 글 — 쉼표와 빈칸만 뺀다. 숫자 아닌 글자가 섞이면 적은 글을 그대로 돌려준다.
- * 글자만 걸러 내면 「1억 500만원」이 1500 으로, 「3250.5」가 32505 로 조용히 저장된다. 그대로 두면 저장 때 빨간 글로 알린다.
  */
 export function cleanCountText(text: string): string {
   const bare = text.replace(/[,\s]/g, "");
@@ -207,10 +262,7 @@ export function parseCountText(text: string, spec: { min?: number; max?: number 
   return { value: null, error: `${range} 사이 숫자로 적어 주세요.` };
 }
 
-/**
- * 월 글자 → 저장 값. 두 자리 월("2023-05")로 맞추고, 월을 비우면 해만("2023") 담는다.
- * 승인 시안(노션 NO.1003) 그대로 년은 1900~2099, 월은 1~12만 본다 — 앞으로의 달은 막지 않는다.
- */
+/** 월 글자 → 저장 값("YYYY" 또는 "YYYY-MM"). */
 function parseMonth(text: string): ParsedText {
   const m = /^((?:19|20)\d\d)(?:-(\d{1,2}))?$/.exec(text);
   const month = m && m[2] !== undefined ? Number(m[2]) : null;
@@ -218,11 +270,25 @@ function parseMonth(text: string): ParsedText {
   return { value: month === null ? m[1] : `${m[1]}-${String(month).padStart(2, "0")}` };
 }
 
-function parseField(f: ChecklistRowField, raw: string): ParsedText {
+function parseField(f: ChecklistRowField, raw: string): ParsedRowField {
   const text = raw.replace(/\s+/g, " ").trim();
   if (text === "") return { value: null };
+  if (f.type === "text") {
+    return [...text].length > ROW_TEXT_MAX ? { value: null, error: MSG_TEXT_MAX } : { value: text };
+  }
   if (f.type === "one") return { value: (f.options ?? []).some((o) => o.value === text) ? text : null };
-  if (f.type === "int") return parseCountText(text, f, "policy-fund");
+  if (f.type === "many") {
+    const allowed = new Set((f.options ?? []).map((o) => o.value));
+    const unique: string[] = [];
+    for (const v of splitManyValues(text)) {
+      if (allowed.has(v) && !unique.includes(v)) unique.push(v);
+    }
+    return { value: unique.length > 0 ? unique : null };
+  }
+  if (f.type === "int") {
+    if ((f.options ?? []).some((o) => o.value === text)) return { value: text };
+    return parseCountText(cleanCountText(text), f, "policy-fund");
+  }
   return parseMonth(text);
 }
 
