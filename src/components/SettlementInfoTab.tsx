@@ -12,6 +12,7 @@ import { tierFieldsEqual } from "./tier-fields-equal";
 import { filledFieldCount, conditionRowForTier } from "./gov-merged-tiers";
 import { displayOrderNewestFirst } from "./tier-render-order";
 import { tierFieldLock, carryFieldLock } from "./tier-field-lock";
+import { pendingTierDelete, pendingTierIndex, type PendingTierDelete } from "./tier-delete-target";
 import { tierFieldHidden, carryFieldHidden, visibleTierLayout } from "./tier-field-hidden";
 import { roundTermIssue, chainKind, applyTermPatch } from "./round-term-rules";
 import { createPortal } from "react-dom";
@@ -773,22 +774,22 @@ export default function SettlementInfoTab({
   //   지워진 값이 매출·인센티브·정산 집계에서 같이 빠지는 것도 알 길이 없었다.
   //   또 차수가 1개뿐이면 휴지통 자체가 안 떠(운영 실측 2026-09-16: 그런 계약 줄 249개)
   //   잘못 만들어진 차수를 **화면에서 지울 방법이 아예 없었다** — 그것이 이 요청이다.
-  const [pendingDeleteTier, setPendingDeleteTier] = useState<number | null>(null);
+  // 확인창은 고른 자리와 그 차수 id 를 함께 기억하고, 지울 때 지금 목록에서 id 로 다시 찾는다 —
+  // 확인창이 떠 있는 동안 목록이 밀려도 다른 차수를 지우지 않게(관문 자동 리뷰 [P1]).
+  // 상태 갱신 함수 안에서 또 상태를 바꾸거나 저장하지 않는다(겹쳐 불리면 두 번 지운다).
+  const [pendingDeleteTier, setPendingDeleteTier] = useState<PendingTierDelete | null>(null);
   const removeTier = useCallback((idx: number) => {
-    setPendingDeleteTier(idx);
-  }, []);
+    setPendingDeleteTier(pendingTierDelete(tiers, idx));
+  }, [tiers]);
   const confirmRemoveTier = useCallback(() => {
-    setPendingDeleteTier((idx) => {
-      if (idx === null) return null;
-      setTiers((prev) => {
-        if (idx < 0 || idx >= prev.length) return prev;   // 그 사이 목록이 바뀌었으면 아무것도 안 지운다
-        const next = relabelTiers(prev.filter((_, i) => i !== idx));
-        persist(next);
-        return next;
-      });
-      return null;
-    });
-  }, [persist]);
+    const pending = pendingDeleteTier;
+    setPendingDeleteTier(null);
+    const at = pendingTierIndex(tiers, pending);
+    if (at < 0) return;   // 그 사이 고른 차수가 없어졌으면 아무것도 안 지운다
+    const next = relabelTiers(tiers.filter((_, i) => i !== at));
+    setTiers(next);
+    persist(next);
+  }, [pendingDeleteTier, tiers, persist]);
 
   // 정산 컬럼 편집 — prompt 대신 위들리 디자인 모달
   const [fieldEditModal, setFieldEditModal] = useState<
@@ -2618,7 +2619,7 @@ export default function SettlementInfoTab({
       {/* 차수 삭제 확인 모달 — 지우기 전에 「무엇을 지우는지」 보여 주고 한 번 묻는다.
           값이 든 칸 수·주요 값·집계에서 빠진다는 경고를 함께 적는다(사장님 지시 2026-09-17). */}
       {pendingDeleteTier !== null && (() => {
-        const idx = pendingDeleteTier;
+        const idx = pendingTierIndex(tiers, pendingDeleteTier);
         const target = tiers[idx];
         if (!target) return null;
         const ordinal = ORDINAL_KO[idx] || `${idx + 1}차`;

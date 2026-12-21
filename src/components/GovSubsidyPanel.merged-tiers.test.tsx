@@ -219,6 +219,36 @@ describe("차수 합치기 — 저장은 원래 줄로 되돌린다", () => {
     expect(savePolicyField).toHaveBeenCalledWith("pol-1", "계약정보_차수", JSON.stringify([{ id: T1, 금액: 1 }]));
   });
 
+  it("저장 뒤 다시 읽기가 오기 전에 값을 원래대로 되돌려도 되돌린 값을 저장한다(관문 리뷰 — 되돌림 저장 누락)", async () => {
+    const r = rowsWith({ "pol-1": { 계약정보_차수: [{ id: T1, 금액: 100 }] } });
+    const { tab } = renderTab(r, "contract");
+    const onSave = tab.onSave as (json: string) => void | Promise<void>;
+    const tiers = rawTiers(tab);
+    await onSave(JSON.stringify(tiers.map((t) => ({ ...t, 금액: 200 }))));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // 다시 읽기 전 — rows 는 아직 100 이다. 사용자가 오타를 알아채고 100 으로 되돌린다.
+    await onSave(JSON.stringify(tiers.map((t) => ({ ...t, 금액: 100 }))));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(savePolicyField).toHaveBeenCalledTimes(2);
+    expect(savePolicyField.mock.calls[0]).toEqual(["pol-1", "계약정보_차수", JSON.stringify([{ id: T1, 금액: 200 }])]);
+    expect(savePolicyField.mock.calls[1]).toEqual(["pol-1", "계약정보_차수", JSON.stringify([{ id: T1, 금액: 100 }])]);
+  });
+
+  it("저장에 실패한 값은 기억하지 않는다 — 실패 뒤 원래 값으로 되돌리면 서버와 같아 다시 보내지 않는다", async () => {
+    savePolicyField.mockImplementationOnce(async () => {
+      throw new Error("서버 오류");
+    });
+    const r = rowsWith({ "pol-1": { 계약정보_차수: [{ id: T1, 금액: 100 }] } });
+    const { tab } = renderTab(r, "contract");
+    const onSave = tab.onSave as (json: string) => void | Promise<void>;
+    const tiers = rawTiers(tab);
+    await onSave(JSON.stringify(tiers.map((t) => ({ ...t, 금액: 200 }))));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await onSave(JSON.stringify(tiers.map((t) => ({ ...t, 금액: 100 }))));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(savePolicyField).toHaveBeenCalledTimes(1);
+  });
+
   it("바뀐 것이 없으면 아무 줄도 저장하지 않는다", async () => {
     const tiers = rawTiers(renderTab(rs(), "contract").tab);
     const { onSaved } = await save(rs(), tiers);

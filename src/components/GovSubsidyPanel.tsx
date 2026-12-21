@@ -47,6 +47,7 @@ import {
   parseMergedTierId,
   parseTierArray,
   tierListChanged,
+  type TierObject,
 } from "./gov-merged-tiers";
 
 // dms 두 갈래 핀의 prop 차이를 흡수(느슨한 타입). 런타임은 각 갈래 컴포넌트가 자기 prop 만 사용.
@@ -218,6 +219,8 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     const [userName, setUserName] = useState("");
     const createdIdRef = useRef<string>("");
     const createPromiseRef = useRef<Promise<string> | null>(null);
+    // 합친 차수 저장 — 줄·칸마다 마지막으로 저장에 성공한 값과 그때의 rows 지문(saveMergedTiers 참고).
+    const lastSavedTiersRef = useRef(new Map<string, { policyKey: string; tiers: TierObject[] }>());
 
     useEffect(() => {
       adapter.api.currentUser().then((u) => setUserName(u?.name ?? "")).catch(() => {});
@@ -504,13 +507,21 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       const failed: string[] = [];
       let firstError = "";
       for (const [ownerId, tiers] of byOwner) {
-        const before = parseTierArray((policyRows.find((r) => r.entryId === ownerId)?.row ?? {})[key]);
+        // 비교 기준은 「서버에 있는 값」이다. 방금 저장에 성공한 값은 다시 읽기가 오기 전까지 rows 에 없으므로
+        // 그 값을 기억해 두고 쓴다 — 안 그러면 A→B 저장 직후 B→A 로 되돌린 저장을 옛 rows(A)와 같다고 보고
+        // 건너뛴다(관문 자동 리뷰 [P1]). 다시 읽어 rows 가 바뀌면(policyKey) 기억한 값은 버리고 rows 를 본다.
+        const memoKey = `${ownerId}\u0001${key}`;
+        const memo = lastSavedTiersRef.current.get(memoKey);
+        const before = memo && memo.policyKey === policyKey
+          ? memo.tiers
+          : parseTierArray((policyRows.find((r) => r.entryId === ownerId)?.row ?? {})[key]);
         // 안 바뀐 줄은 건드리지 않는다 — 화면이 떨군 키·빈 칸 채움 때문에 글자 비교로는 늘 「바뀜」이라
         // 화면과 같은 규칙으로 맞춰 본다(독립 리뷰 P1-1). 바뀐 줄은 화면 값 그대로 — 알약 시절과 같다.
         if (!tierListChanged(before, tiers)) continue;
         const after = JSON.stringify(tiers);
         try {
           await config.savePolicyField(ownerId, key, after);
+          lastSavedTiersRef.current.set(memoKey, { policyKey, tiers });
           wrote.push(ownerId);
         } catch (e) {
           failed.push(ownerId);
