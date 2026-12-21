@@ -18,28 +18,28 @@ import {
 } from "../form-state";
 import { addRow, pickRowOption, setRowText } from "../rows";
 import type { ChecklistAnswers } from "../types";
-import { CERT, LOAN, NOW, POLICY, certSaved, policyAnswers, policySaved, questionOf } from "./specs";
+import { CERT, LOAN_V1, NOW, POLICY_V1, certSaved, policyAnswersV1, policySavedV1, questionOf } from "./specs";
 
-const LOANS = questionOf(POLICY, "loans");
-const formOf = (over: Partial<ChecklistAnswers> = {}) => formFromAnswers(POLICY, policyAnswers(over), NOW);
+const LOANS = questionOf(POLICY_V1, "loans");
+const formOf = (over: Partial<ChecklistAnswers> = {}) => formFromAnswers(POLICY_V1, policyAnswersV1(over), NOW);
 /** 「지금 갚고 있는 대출이 있나요?」에 「있음」이라고 답한 폼 — 줄이 화면에 보이고 저장에 실린다. */
 const withLoans = (over: Partial<ChecklistAnswers> = {}) => formOf({ ...over, values: { "loan.has": "yes", ...(over.values ?? {}) } });
 
 function okAnswers(f: ChecklistForm): ChecklistAnswers {
-  const r = answersFromForm(POLICY, f, NOW);
+  const r = answersFromForm(POLICY_V1, f, NOW);
   if (!r.ok) throw new Error(JSON.stringify(r.fieldErrors));
   return r.answers;
 }
 
 function errorsOf(f: ChecklistForm) {
-  const r = answersFromForm(POLICY, f, NOW);
+  const r = answersFromForm(POLICY_V1, f, NOW);
   if (r.ok) throw new Error("오류가 있어야 합니다");
   return r.fieldErrors;
 }
 
 describe("정책자금 답 ↔ 폼", () => {
   it("저장된 답을 폼에 넣었다가 다시 꺼내면 글자까지 같다(빌린 돈 3줄)", () => {
-    const answers = policyAnswers({
+    const answers = policyAnswersV1({
       values: {
         "loan.has": "yes",
         "credit.overdue": "no",
@@ -51,23 +51,23 @@ describe("정책자금 답 ↔ 폼", () => {
       },
       rows: {
         loans: [
-          LOAN,
+          LOAN_V1,
           { place: "policy", borrowed: 100, left: 0, borrowedAt: "2024" },
           { place: null, borrowed: 0, left: 0, borrowedAt: null },
         ],
       },
     });
-    expect(okAnswers(formFromAnswers(POLICY, answers, NOW))).toEqual(answers);
+    expect(okAnswers(formFromAnswers(POLICY_V1, answers, NOW))).toEqual(answers);
   });
 
   it("머리 칸(확인 날짜·담당자) 없이 version·values·rows 만 담는다", () => {
     expect(Object.keys(okAnswers(formOf())).sort()).toEqual(["rows", "values", "version"]);
-    expect(okAnswers(formFromAnswers(POLICY, null, NOW))).toEqual(policyAnswers());
+    expect(okAnswers(formFromAnswers(POLICY_V1, null, NOW))).toEqual(policyAnswersV1());
   });
 
   it("정본에 없는 옛 칸·줄 칸·모르는 선택 값은 버린다", () => {
     const f = formFromAnswers(
-      POLICY,
+      POLICY_V1,
       {
         version: "policy-fund-v1",
         values: { old: "yes", "loan.has": "yes", "credit.overdue": "unknown", "credit.score": "unknown" },
@@ -76,7 +76,7 @@ describe("정책자금 답 ↔ 폼", () => {
       NOW,
     );
     expect(okAnswers(f)).toEqual(
-      policyAnswers({
+      policyAnswersV1({
         values: { "loan.has": "yes" },
         rows: { loans: [{ place: "bank", borrowed: null, left: null, borrowedAt: null }] },
       }),
@@ -134,7 +134,7 @@ describe("정책자금 검사 글", () => {
   it("앞으로의 달도 받는다 — 승인 시안은 년 1900~2099·월 1~12만 본다", () => {
     const early = new Date("2026-11-30T01:00:00.000Z");
     const f = setRowText(addRow(withLoans(), LOANS), LOANS, 0, "borrowedAt", "2027-1");
-    const r = answersFromForm(POLICY, f, early);
+    const r = answersFromForm(POLICY_V1, f, early);
     expect(r.ok && r.answers.rows?.loans[0].borrowedAt).toBe("2027-01");
   });
 
@@ -171,26 +171,26 @@ describe("오류를 칸에 붙이기", () => {
         { field: "loans.2.none", message: "마" },
         { field: "others.0.left", message: "바" },
       ],
-      POLICY,
+      POLICY_V1,
     );
     expect(map).toEqual({ byField: { "loans.2.left": "가", loans: "나" }, general: "다 라 마 바" });
     expect(questionError(LOANS, map.byField)).toBe("나");
-    expect(questionError(questionOf(POLICY, "score"), map.byField)).toBeUndefined();
+    expect(questionError(questionOf(POLICY_V1, "score"), map.byField)).toBeUndefined();
   });
 });
 
 describe("빈 답", () => {
   it("칸과 줄이 모두 비어야 빈 답이다", () => {
-    expect(isBlankAnswers(policyAnswers())).toBe(true);
-    expect(isBlankAnswers(policyAnswers({ values: { "credit.score": 0 } }))).toBe(false);
-    expect(isBlankAnswers(policyAnswers({ rows: { loans: [LOAN] } }))).toBe(false);
+    expect(isBlankAnswers(policyAnswersV1())).toBe(true);
+    expect(isBlankAnswers(policyAnswersV1({ values: { "credit.score": 0 } }))).toBe(false);
+    expect(isBlankAnswers(policyAnswersV1({ rows: { loans: [LOAN_V1] } }))).toBe(false);
   });
 });
 
 describe("사진·파일로 채우기(정책자금은 합치기)", () => {
   it("파일에서 읽은 질문만 바꾸고 나머지 답은 남긴다", () => {
-    const before = withLoans({ values: { "credit.score": 700, "arrears.has": "yes", "arrears.localTax": "yes" }, rows: { loans: [LOAN] } });
-    const after = mergeAnswersIntoForm(POLICY, before, policyAnswers({ values: { "credit.score": 520, "arrears.socialIns": "yes" } }), NOW);
+    const before = withLoans({ values: { "credit.score": 700, "arrears.has": "yes", "arrears.localTax": "yes" }, rows: { loans: [LOAN_V1] } });
+    const after = mergeAnswersIntoForm(POLICY_V1, before, policyAnswersV1({ values: { "credit.score": 520, "arrears.socialIns": "yes" } }), NOW);
     const out = okAnswers(after);
     expect(out.values["loan.has"]).toBe("yes");
     expect(out.values["credit.score"]).toBe(520);
@@ -198,19 +198,19 @@ describe("사진·파일로 채우기(정책자금은 합치기)", () => {
     expect(out.values["arrears.has"]).toBe("yes");
     expect(out.values["arrears.localTax"]).toBeNull();
     expect(out.values["arrears.socialIns"]).toBe("yes");
-    expect(out.rows?.loans).toEqual([LOAN]);
+    expect(out.rows?.loans).toEqual([LOAN_V1]);
   });
 
   it.each(["no", "unknown"])("기업인증에 적어 둔 답(%s)은 파일에서 국세만 읽었을 때 지우지 않는다", (kept) => {
     const before = formOf({ values: { "arrears.localTax": kept, "arrears.socialIns": kept } });
-    const out = okAnswers(mergeAnswersIntoForm(POLICY, before, policyAnswers({ values: { "arrears.has": "yes", "arrears.nationalTax": "yes" } }), NOW)).values;
+    const out = okAnswers(mergeAnswersIntoForm(POLICY_V1, before, policyAnswersV1({ values: { "arrears.has": "yes", "arrears.nationalTax": "yes" } }), NOW)).values;
     expect([out["arrears.has"], out["arrears.nationalTax"], out["arrears.localTax"], out["arrears.socialIns"]]).toEqual(["yes", "yes", kept, kept]);
   });
 
   it("한 칸은 「예」·한 칸은 「없음」이면 파일에 없는 「예」만 비우고, 파일에서 고른 칸은 「없음」 위에도 적는다", () => {
     const before = formOf({ values: { "arrears.has": "yes", "arrears.localTax": "yes", "arrears.socialIns": "no" } });
     const kinds = (values: Record<string, string>) => {
-      const out = okAnswers(mergeAnswersIntoForm(POLICY, before, policyAnswers({ values }), NOW)).values;
+      const out = okAnswers(mergeAnswersIntoForm(POLICY_V1, before, policyAnswersV1({ values }), NOW)).values;
       return [out["arrears.nationalTax"], out["arrears.localTax"], out["arrears.socialIns"]];
     };
     expect(kinds({ "arrears.has": "yes", "arrears.nationalTax": "yes" })).toEqual(["yes", null, "no"]);
@@ -218,8 +218,8 @@ describe("사진·파일로 채우기(정책자금은 합치기)", () => {
   });
 
   it("파일에 줄이 있으면 줄을 통째로 바꾼다", () => {
-    const next = { ...LOAN, place: "policy" };
-    const after = mergeAnswersIntoForm(POLICY, withLoans({ rows: { loans: [LOAN, LOAN] } }), policyAnswers({ values: { "loan.has": "yes" }, rows: { loans: [next] } }), NOW);
+    const next = { ...LOAN_V1, place: "policy" };
+    const after = mergeAnswersIntoForm(POLICY_V1, withLoans({ rows: { loans: [LOAN_V1, LOAN_V1] } }), policyAnswersV1({ values: { "loan.has": "yes" }, rows: { loans: [next] } }), NOW);
     expect(okAnswers(after).rows?.loans).toEqual([next]);
   });
 });
@@ -228,19 +228,19 @@ describe("함께 쓰는 칸", () => {
   const at = "2026-12-16T14:05:00.000Z";
 
   it("질문지에 있는 칸만 덮는다", () => {
-    const f = applySharedValues(POLICY, formOf({ values: { "loan.has": "no" } }), { values: { "arrears.socialIns": "yes", "arrears.localTax": null, other: "yes" }, at });
+    const f = applySharedValues(POLICY_V1, formOf({ values: { "loan.has": "no" } }), { values: { "arrears.socialIns": "yes", "arrears.localTax": null, other: "yes" }, at });
     const out = okAnswers(f).values;
     expect(out["arrears.socialIns"]).toBe("yes");
     expect(out["loan.has"]).toBe("no");
     expect("other" in out).toBe(false);
     // 4대보험료가 「예」로 오면 앞 질문(밀린 세금이 있나요?)도 「예」로 맞춘다
     expect(out["arrears.has"]).toBe("yes");
-    expect(isOptionSelected(questionOf(POLICY, "arrearsKind").options![2], f)).toBe(true);
+    expect(isOptionSelected(questionOf(POLICY_V1, "arrearsKind").options![2], f)).toBe(true);
   });
 
   it("함께 쓰는 칸이 없으면 같은 폼이다", () => {
     const f = formOf();
-    expect(applySharedValues(POLICY, f, null)).toBe(f);
+    expect(applySharedValues(POLICY_V1, f, null)).toBe(f);
   });
 });
 
@@ -250,13 +250,13 @@ describe("임시 저장 되살리기", () => {
     const raw = JSON.parse(JSON.stringify(f)) as ChecklistForm;
     raw.rows!.loans[0].gone = "x";
     raw.rows!.old = [{ a: "b" }];
-    expect(sanitizeFormForSpec(POLICY, raw)).toEqual(f);
+    expect(sanitizeFormForSpec(POLICY_V1, raw)).toEqual(f);
   });
 
   it("줄이 없는 옛 초안도 받는다", () => {
     const raw = JSON.parse(JSON.stringify(formOf())) as ChecklistForm;
     delete raw.rows;
-    expect(sanitizeFormForSpec(POLICY, raw).rows).toEqual({ loans: [] });
+    expect(sanitizeFormForSpec(POLICY_V1, raw).rows).toEqual({ loans: [] });
   });
 
   it("기업인증 폼에는 rows 를 붙이지 않는다", () => {
@@ -266,7 +266,7 @@ describe("임시 저장 되살리기", () => {
 
 describe("선택지 — 예·아니오", () => {
   it("한 개 고르기는 다른 걸 누르면 바뀌고, 같은 걸 다시 누르면 풀린다", () => {
-    const hasLoan = questionOf(POLICY, "hasLoan");
+    const hasLoan = questionOf(POLICY_V1, "hasLoan");
     let f = pickOne(formOf(), hasLoan, hasLoan.options![0]);
     expect(f.values["loan.has"]).toBe("yes");
     f = pickOne(f, hasLoan, hasLoan.options![1]);
@@ -287,9 +287,9 @@ describe("선택지 — 예·아니오", () => {
 describe("고정 바 글·파일 이름", () => {
   it("저장한 시각(한국)과 이름을 적고, 리포트가 있을 때만 상태를 덧붙인다", () => {
     expect(summaryLine(null)).toBe("입력하기");
-    expect(summaryLine(policySaved())).toBe("12/16 23:05 김영업 저장");
-    expect(summaryLine(policySaved({ savedAt: "2027-01-02T00:04:00.000Z", savedBy: " " }))).toBe("1/2 09:04 이름 없음 저장");
-    expect(summaryLine(policySaved({ savedAt: "모름" }))).toBe("김영업 저장");
+    expect(summaryLine(policySavedV1())).toBe("12/16 23:05 김영업 저장");
+    expect(summaryLine(policySavedV1({ savedAt: "2027-01-02T00:04:00.000Z", savedBy: " " }))).toBe("1/2 09:04 이름 없음 저장");
+    expect(summaryLine(policySavedV1({ savedAt: "모름" }))).toBe("김영업 저장");
     expect(summaryLine(certSaved())).toBe("12/16 23:05 김영업 저장 · 리포트 첨부됨");
   });
 

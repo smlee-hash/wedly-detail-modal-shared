@@ -1,6 +1,6 @@
 "use client";
 
-// 질문 하나의 답 칸(노션 NO.818·NO.1003) — one·many·int·months 와 여러 줄(rows).
+// 질문 하나의 답 칸(노션 NO.818·NO.1003) — one·many·int·months·text 와 여러 줄(rows).
 // 질문·선택지 글은 모두 spec 에서 온다. 크기별 클래스는 panel-styles 에서 받는다.
 // 이어지는 질문(when)은 자기 번호·질문 글 없이, 조건이 맞을 때 앞 질문 블록의 답 칸 아래에 이어 그린다.
 import { useId, type ReactNode } from "react";
@@ -16,10 +16,11 @@ import {
   setMonthsText,
   setTextValue,
   splitBoldSegments,
+  toggleIntUnknown,
   toggleMany,
   toggleMonthsOption,
 } from "./form-state";
-import { isRowsQuestion } from "./rows";
+import { FREE_TEXT_MAX, isRowsQuestion } from "./rows";
 
 function QuestionSay({ say, bold }: { say: string; bold: readonly string[] }) {
   const segs = splitBoldSegments(say, bold);
@@ -77,7 +78,7 @@ function ManyChecks({ q, ctx, keys }: { q: ChecklistQuestion; ctx: QuestionCtx; 
               onChange={() => edit(keys, (f) => afterAnswer(ctx.spec, toggleMany(f, q, opt), q), "pick")}
               className={styles.checkBox}
             />
-            <span className="min-w-0 break-words">{opt.label}</span>
+            <span className={styles.checkText}>{opt.label}</span>
           </label>
         );
       })}
@@ -85,65 +86,94 @@ function ManyChecks({ q, ctx, keys }: { q: ChecklistQuestion; ctx: QuestionCtx; 
   );
 }
 
+/** 숫자 칸 — 정책자금 질문에 구간 선택지(options)나 unknown 체크 칸이 있으면 함께 그리고, 선택하면 숫자 칸을 비운다. */
 function IntBody({ q, ctx, keys, errId, bad }: { q: ChecklistQuestion; ctx: QuestionCtx; keys: readonly string[]; errId: string; bad: boolean }) {
   const { form, busy, styles, digitsOnly, edit } = ctx;
   const cellId = q.cells[0];
   const opts = q.options ?? [];
+  const unknown = !!q.unknown && form.values[cellId] === "unknown";
+  const hasUnknownOpt = opts.some((o) => Object.values(o.set).includes("unknown"));
+  const showUnknownCheck = !!q.unknown && !hasUnknownOpt;
+  const number = (
+    <span className={styles.unit}>
+      {q.before && <span>{q.before}</span>}
+      <IntInput
+        styles={styles}
+        digitsOnly={digitsOnly}
+        value={unknown ? "" : (form.intText[cellId] ?? "")}
+        max={q.max}
+        disabled={busy || (showUnknownCheck && unknown)}
+        bad={bad}
+        errId={errId}
+        ariaLabel={digitsOnly ? q.say : undefined}
+        onText={(v) => edit(keys, (f) => setIntText(f, cellId, v))}
+      />
+      {q.after && <span>{q.after}</span>}
+    </span>
+  );
+  if (opts.length === 0 && !showUnknownCheck) return number;
+  if (opts.length === 0) {
+    return (
+      <div className={styles.intLine}>
+        {number}
+        <label className={styles.checkInline}>
+          <input type="checkbox" checked={unknown} disabled={busy} onChange={() => edit(keys, (f) => toggleIntUnknown(f, q), "pick")} className={styles.checkBox} />
+          <span>{q.unknown}</span>
+        </label>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-wrap items-center gap-2.5">
-      <span className={styles.unit}>
-        {q.before && <span>{q.before}</span>}
-        <IntInput
-          styles={styles}
-          digitsOnly={digitsOnly}
-          value={form.intText[cellId] ?? ""}
-          max={q.max}
-          disabled={busy}
-          bad={bad}
-          errId={errId}
-          onText={(v) => edit(keys, (f) => setIntText(f, cellId, v))}
-        />
-        {q.after && <span>{q.after}</span>}
-      </span>
-      {opts.length > 0 && (
-        <div className={styles.qChips}>
-          {opts.map((opt) => {
-            const on = isOptionSelected(opt, form);
-            return (
-              <button
-                key={opt.label}
-                type="button"
-                aria-pressed={on}
-                disabled={busy}
-                onClick={() => edit(keys, (f) => pickIntOption(f, q, opt), "pick")}
-                className={on ? styles.chipOn : styles.chipOff}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
-        </div>
+      {number}
+      <div className={styles.chips}>
+        {opts.map((opt) => {
+          const on = isOptionSelected(opt, form);
+          return (
+            <button
+              key={opt.label}
+              type="button"
+              aria-pressed={on}
+              disabled={busy}
+              onClick={() => edit(keys, (f) => pickIntOption(f, q, opt), "pick")}
+              className={on ? styles.chipOn : styles.chipOff}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+      {showUnknownCheck && (
+        <label className={styles.checkInline}>
+          <input type="checkbox" checked={unknown} disabled={busy} onChange={() => edit(keys, (f) => toggleIntUnknown(f, q), "pick")} className={styles.checkBox} />
+          <span>{q.unknown}</span>
+        </label>
       )}
     </div>
   );
 }
 
+/** 밑줄 칸 하나(정책자금 2판) — 40자까지, 빈칸에는 예 글을 흐리게 보인다. */
 function TextBody({ q, ctx, keys, errId, bad }: { q: ChecklistQuestion; ctx: QuestionCtx; keys: readonly string[]; errId: string; bad: boolean }) {
   const { form, busy, styles, edit } = ctx;
   const cellId = q.cells[0];
-  const val = typeof form.values[cellId] === "string" ? (form.values[cellId] as string) : "";
+  const value = form.values[cellId];
   return (
     <input
       type="text"
       autoComplete="off"
-      maxLength={40}
-      placeholder={q.hint ?? ""}
-      value={val}
+      maxLength={FREE_TEXT_MAX}
+      value={typeof value === "string" ? value : ""}
+      placeholder={q.hint}
+      aria-label={q.say}
       disabled={busy}
       aria-invalid={bad}
       aria-describedby={bad ? errId : undefined}
-      onChange={(e) => edit(keys, (f) => setTextValue(f, cellId, e.target.value))}
-      className={`${styles.input} ${bad ? styles.inputBad : styles.inputOk} w-full max-w-[360px]`}
+      onChange={(e) => {
+        const v = e.target.value;
+        edit(keys, (f) => setTextValue(f, cellId, v));
+      }}
+      className={`${styles.input} ${bad ? styles.inputBad : styles.inputOk} ${styles.textWide}`}
     />
   );
 }
@@ -216,8 +246,8 @@ function QuestionAnswer({ q, ctx, errId, bad }: { q: ChecklistQuestion; ctx: Que
   if (q.type === "one" && q.options) return <OptionChips q={q} ctx={ctx} keys={keys} />;
   if (q.type === "many" && q.options) return <ManyChecks q={q} ctx={ctx} keys={keys} />;
   if (q.type === "int") return <IntBody q={q} ctx={ctx} keys={keys} errId={errId} bad={bad} />;
-  if (q.type === "text") return <TextBody q={q} ctx={ctx} keys={keys} errId={errId} bad={bad} />;
   if (q.type === "months") return <MonthsBody q={q} ctx={ctx} keys={keys} errId={errId} bad={bad} />;
+  if (q.type === "text") return <TextBody q={q} ctx={ctx} keys={keys} errId={errId} bad={bad} />;
   if (isRowsQuestion(q)) return <ChecklistRows q={q} ctx={ctx} />;
   return null;
 }
@@ -264,8 +294,8 @@ export function ChecklistQuestionBlock({ q, ctx, followUps = [] }: { q: Checklis
   const errId = `${ctx.uid}-${q.id}-err`;
   const errText = questionError(q, ctx.byField);
   const { styles } = ctx;
-  // 한 칸짜리 답(예·아니오, 단순 숫자)은 큰 창에서 질문 글 오른쪽 한 줄에 놓는다. 구간 칩이 붙은 숫자(신용점수)는 넉넉하게 아래 줄에 놓는다.
-  const inline = styles.inline && ((q.type === "one" && q.cells.length === 1) || (q.type === "int" && q.cells.length === 1 && !(q.options && q.options.length > 0)));
+  // 한 칸짜리 답(예·아니오, 단순 숫자)은 큰 창에서 질문 글 오른쪽 한 줄에 놓는다. 구간 칩이 붙은 숫자 질문(v2.2 신용점수)은 아래 줄에 펼친다.
+  const inline = styles.inline && (q.type === "one" || (q.type === "int" && !(q.options && q.options.length > 0))) && q.cells.length === 1;
   const title = (
     <div className={inline ? `${styles.qTitle} ${styles.qLineTitle}` : styles.qTitle}>
       <span className={styles.qNo}>{q.no}</span>

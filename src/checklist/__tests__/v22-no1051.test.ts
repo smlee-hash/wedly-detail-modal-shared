@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isChecklistSpec, parseChecklistAnswers } from "../guards";
-import { answersFromForm, formFromAnswers, pickIntOption, setIntText } from "../form-state";
+import { answersFromForm, formFromAnswers, mergeAnswersIntoForm, pickIntOption, setIntText } from "../form-state";
 import { addRow, pickRowOption, setRowText, toggleRowMany } from "../rows";
 import type { ChecklistSpec } from "../types";
 
@@ -175,5 +175,70 @@ describe("NO.1051 정책자금 체크리스트 v2.2 공용 부품 확장", () =>
     expect(form.intText["credit.score"]).toBe("780");
     expect(form.rows?.loans?.[0].who).toBe("owner");
     expect(form.rows?.loans?.[0].borrowedAt).toBe("2023-05");
+
+    // 자유입력 구 v2 명의("대표"·"개인"·"법인"·"대표자")도 유실 없이 owner/company 로 복원된다.
+    const legacyFreeWho = parseChecklistAnswers({
+      version: "policy-fund-v2",
+      values: { "loan.has": null },
+      rows: { loans: [{ who: "대표" }, { who: "개인" }, { who: "법인" }, { who: "대표자" }] },
+    });
+    const whoForm = formFromAnswers(V22_SPEC, legacyFreeWho);
+    expect(whoForm.values["loan.has"]).toBe("yes");
+    expect(whoForm.rows?.loans?.map((r) => r.who)).toEqual(["owner", "owner", "company", "owner"]);
+    const whoOut = answersFromForm(V22_SPEC, whoForm);
+    expect(whoOut.ok).toBe(true);
+    if (whoOut.ok) {
+      expect(whoOut.answers.rows?.loans?.map((r) => r.who)).toEqual(["owner", "owner", "company", "owner"]);
+    }
+  });
+
+  it("구 v2 저장본·파일 채우기에서 loan.has가 비어 있거나 unknown이어도 rows.loans가 있으면 yes로 보정해 숨김·삭제를 막는다(명시적 no는 유지)", () => {
+    const legacyNoFlag = parseChecklistAnswers({
+      version: "policy-fund-v2",
+      values: { "loan.has": null, "credit.overdue": "yes" },
+      rows: { loans: [{ who: "대표님", lender: "신한은행", borrowedAt: "23년 5월" }] },
+    });
+    const form = formFromAnswers(V22_SPEC, legacyNoFlag);
+    expect(form.values["loan.has"]).toBe("yes");
+    expect(form.rows?.loans?.[0].borrowedAt).toBe("2023-05");
+    const saved = answersFromForm(V22_SPEC, form);
+    expect(saved.ok).toBe(true);
+    if (saved.ok) {
+      expect(saved.answers.values["loan.has"]).toBe("yes");
+      expect(saved.answers.rows?.loans).toHaveLength(1);
+    }
+
+    // 파일 채우기 경로에서도 동일하게 loan.has=null + loans 존재 시 yes 보정
+    const base = formFromAnswers(V22_SPEC, null);
+    const merged = mergeAnswersIntoForm(V22_SPEC, base, {
+      version: "policy-fund-v2.2",
+      values: { "loan.has": null },
+      rows: { loans: [{ who: "company", lender: "국민은행", borrowedAt: "202305", borrowed: 5000 }] },
+    });
+    expect(merged.values["loan.has"]).toBe("yes");
+    expect(merged.rows?.loans?.[0].borrowedAt).toBe("2023-05");
+
+    // 명시적 no 저장본은 기존대로 no 유지
+    const explicitNo = formFromAnswers(V22_SPEC, {
+      version: "policy-fund-v2",
+      values: { "loan.has": "no" },
+      rows: { loans: [{ who: "company", lender: "신한은행" }] },
+    });
+    expect(explicitNo.values["loan.has"]).toBe("no");
+  });
+
+  it("many 칸의 alone 충돌은 저장 시 오류로 차단되고, 비정상 월 표기(2023-100)는 잘리지 않는다", () => {
+    const conflict = formFromAnswers(V22_SPEC, {
+      version: "policy-fund-v2.2",
+      values: { "loan.has": "yes" },
+      rows: { loans: [{ lender: "기업은행", borrowedAt: "2023-100", nature: ["credit", "unknown"] }] },
+    });
+    expect(conflict.rows?.loans?.[0].borrowedAt).toBe("2023-100");
+    const out = answersFromForm(V22_SPEC, conflict);
+    expect(out.ok).toBe(false);
+    if (!out.ok) {
+      expect(out.fieldErrors.some((e) => e.field === "loans.0.nature")).toBe(true);
+      expect(out.fieldErrors.some((e) => e.field === "loans.0.borrowedAt")).toBe(true);
+    }
   });
 });

@@ -3,7 +3,7 @@ import { createChecklistClient, type ChecklistClientOptions } from "../client";
 import { clearAllDrafts, readDraft, restoreDecision, saveDraft, type ChecklistDraft } from "../draft";
 import { formFromAnswers } from "../form-state";
 import { CHECKLIST_KIND_CONFIG } from "../kinds";
-import { CERT, NOW, POLICY, certSaved, policyAnswers, policySaved } from "./specs";
+import { CERT, NOW, POLICY_V1, certSaved, policyAnswersV1, policySavedV1 } from "./specs";
 
 const ROW = { bizno: "1234567890", "02상호명": "예시상사" };
 const AT = "2026-12-16T14:05:00.000Z";
@@ -29,9 +29,9 @@ afterEach(() => {
 
 describe("불러오기", () => {
   it("정책자금 주소로 묻고 질문지·저장 기록을 돌려준다", async () => {
-    const saved = policySaved();
-    const { client, calls } = clientWith("/api/consult-checklist/policy-fund", { ok: true, spec: POLICY, saved });
-    expect(await client.loadChecklist(ROW)).toEqual({ ok: true, spec: POLICY, saved });
+    const saved = policySavedV1();
+    const { client, calls } = clientWith("/api/consult-checklist/policy-fund", { ok: true, spec: POLICY_V1, saved });
+    expect(await client.loadChecklist(ROW)).toEqual({ ok: true, spec: POLICY_V1, saved });
     expect(calls[0].url).toBe("/api/consult-checklist/policy-fund?bizno=1234567890");
   });
 
@@ -51,8 +51,8 @@ describe("불러오기", () => {
 
 describe("저장", () => {
   it("함께 쓰는 칸의 시각은 건넸을 때만 보낸다(null 도 보낸다)", async () => {
-    const answers = policyAnswers();
-    const ok = { ok: true, saved: policySaved() };
+    const answers = policyAnswersV1();
+    const ok = { ok: true, saved: policySavedV1() };
     const a = clientWith("/api/consult-checklist/policy-fund", ok);
     await a.client.saveChecklist(ROW, answers, null, null, null);
     expect(a.sent()).toEqual({ bizno: "1234567890", answers, baseSavedAt: null, baseSharedAt: null });
@@ -65,9 +65,9 @@ describe("저장", () => {
   });
 
   it("그 사이 바뀌었으면 새 저장 기록과 함께 쓰는 칸을 돌려준다", async () => {
-    const saved = policySaved();
+    const saved = policySavedV1();
     const both = clientWith("/x", { ok: false, code: "CHECKLIST_CHANGED", error: "바뀜", saved, shared: SHARED }, 409);
-    expect(await both.client.saveChecklist(ROW, policyAnswers(), null, null, null)).toEqual({
+    expect(await both.client.saveChecklist(ROW, policyAnswersV1(), null, null, null)).toEqual({
       ok: false,
       message: "바뀜",
       code: "CHECKLIST_CHANGED",
@@ -75,7 +75,7 @@ describe("저장", () => {
       shared: SHARED,
     });
     const none = clientWith("/x", { ok: false, code: "CHECKLIST_CHANGED", error: "바뀜", saved: null }, 409);
-    expect(await none.client.saveChecklist(ROW, policyAnswers(), null, null, null)).toEqual({
+    expect(await none.client.saveChecklist(ROW, policyAnswersV1(), null, null, null)).toEqual({
       ok: false,
       message: "바뀜",
       code: "CHECKLIST_CHANGED",
@@ -86,8 +86,8 @@ describe("저장", () => {
 
 describe("파일 읽기·문서", () => {
   it("주소 뒤에 read·pdf 를 붙인다", async () => {
-    const read = clientWith("/api/consult-checklist/policy-fund", { ok: true, answers: policyAnswers() });
-    expect(await read.client.readChecklistFile(ROW, "QUJD")).toEqual({ ok: true, answers: policyAnswers() });
+    const read = clientWith("/api/consult-checklist/policy-fund", { ok: true, answers: policyAnswersV1() });
+    expect(await read.client.readChecklistFile(ROW, "QUJD")).toEqual({ ok: true, answers: policyAnswersV1() });
     expect(read.calls[0].url).toBe("/api/consult-checklist/policy-fund/read");
     const pdf = clientWith("/api/consult-checklist/policy-fund", { ok: false, error: "못 만듦" }, 502);
     expect(await pdf.client.fetchChecklistSheet(ROW, null, undefined, "pdf")).toEqual({ ok: false, message: "못 만듦" });
@@ -97,8 +97,8 @@ describe("파일 읽기·문서", () => {
 
 describe("임시 저장 — 함께 쓰는 칸의 시각", () => {
   const draft = (over: Partial<ChecklistDraft> = {}): ChecklistDraft => ({
-    specVersion: POLICY.version,
-    form: formFromAnswers(POLICY, null, NOW),
+    specVersion: POLICY_V1.version,
+    form: formFromAnswers(POLICY_V1, null, NOW),
     saved: null,
     fileName: null,
     ...over,
@@ -116,7 +116,7 @@ describe("임시 저장 — 함께 쓰는 칸의 시각", () => {
   it("보관했다 꺼내도 그대로다", () => {
     const d = draft({ sharedAt: AT });
     saveDraft("k", d);
-    expect(readDraft("k", POLICY.version)).toEqual(d);
+    expect(readDraft("k", POLICY_V1.version)).toEqual(d);
   });
 });
 
@@ -134,23 +134,23 @@ describe("업체를 줄 번호로 정하고 응답 봉투가 다른 앱(ERP)", (
   const ENTRY = { _id: "gov 1", bizno: "1234567890" };
 
   it("주소와 본문에 사업자번호 대신 줄 번호만 싣는다", async () => {
-    const saved = policySaved();
-    const load = clientWith(API, { success: true, data: { spec: POLICY, saved, shared: SHARED } }, 200, ERP);
-    expect(await load.client.loadChecklist(ENTRY)).toEqual({ ok: true, spec: POLICY, saved, shared: SHARED });
+    const saved = policySavedV1();
+    const load = clientWith(API, { success: true, data: { spec: POLICY_V1, saved, shared: SHARED } }, 200, ERP);
+    expect(await load.client.loadChecklist(ENTRY)).toEqual({ ok: true, spec: POLICY_V1, saved, shared: SHARED });
     expect(load.calls[0].url).toBe(`${API}?entryId=gov%201`);
     const save = clientWith(API, { success: true, data: { saved } }, 200, ERP);
-    expect(await save.client.saveChecklist(ENTRY, policyAnswers(), null, null, null)).toEqual({ ok: true, saved });
-    expect(save.sent()).toEqual({ entryId: "gov 1", answers: policyAnswers(), baseSavedAt: null, baseSharedAt: null });
-    const read = clientWith(API, { success: true, data: { answers: policyAnswers() } }, 200, ERP);
-    expect(await read.client.readChecklistFile(ENTRY, "AAAA")).toEqual({ ok: true, answers: policyAnswers() });
+    expect(await save.client.saveChecklist(ENTRY, policyAnswersV1(), null, null, null)).toEqual({ ok: true, saved });
+    expect(save.sent()).toEqual({ entryId: "gov 1", answers: policyAnswersV1(), baseSavedAt: null, baseSharedAt: null });
+    const read = clientWith(API, { success: true, data: { answers: policyAnswersV1() } }, 200, ERP);
+    expect(await read.client.readChecklistFile(ENTRY, "AAAA")).toEqual({ ok: true, answers: policyAnswersV1() });
     expect(read.sent()).toEqual({ entryId: "gov 1", base64: "AAAA" });
   });
 
   it("실패 글·충돌의 저장 기록도 봉투에서 꺼낸다", async () => {
-    const saved = policySaved();
+    const saved = policySavedV1();
     const error = { code: "CHECKLIST_CHANGED", message: "그 사이 바뀜", saved, shared: SHARED };
     const changed = clientWith(API, { success: false, error }, 409, ERP);
-    expect(await changed.client.saveChecklist(ENTRY, policyAnswers(), null, null, null)).toEqual({
+    expect(await changed.client.saveChecklist(ENTRY, policyAnswersV1(), null, null, null)).toEqual({
       ok: false,
       message: "그 사이 바뀜",
       code: "CHECKLIST_CHANGED",

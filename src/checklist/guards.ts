@@ -10,6 +10,8 @@ import type {
   ChecklistRange,
   ChecklistRow,
   ChecklistRowField,
+  ChecklistRowFieldOption,
+  ChecklistRowValue,
   ChecklistSaved,
   ChecklistShared,
   ChecklistSpec,
@@ -88,29 +90,27 @@ function isCell(v: unknown, rules: KindRules): v is ChecklistCell {
   return isRecord(v) && isText(v.id) && typeof v.name === "string" && typeof v.kind === "string" && rules.cellKinds.includes(v.kind);
 }
 
-function isRowFieldOption(o: unknown): boolean {
+function isRowFieldOption(v: unknown): v is ChecklistRowFieldOption {
   return (
-    isRecord(o) &&
-    isText(o.label) &&
-    isShortText(o.value) &&
-    (o.alone === undefined || typeof o.alone === "boolean")
+    isRecord(v) &&
+    isText(v.label) &&
+    isShortText(v.value) &&
+    (v.alone === undefined || typeof v.alone === "boolean")
   );
 }
 
 function isRowField(v: unknown): v is ChecklistRowField {
   if (!isRecord(v) || !isText(v.id) || !isText(v.say)) return false;
   if (v.after !== undefined && typeof v.after !== "string") return false;
-  if (v.hint !== undefined && typeof v.hint !== "string") return false;
-  if (v.type === "month") return true;
-  if (v.type === "text") {
-    return v.maxLength === undefined || (typeof v.maxLength === "number" && Number.isInteger(v.maxLength) && v.maxLength > 0);
+  // 흐린 예 글은 글 칸에만 있다.
+  if (v.hint !== undefined && !(v.type === "text" && typeof v.hint === "string")) return false;
+  if (v.maxLength !== undefined && !(v.type === "text" && typeof v.maxLength === "number" && Number.isInteger(v.maxLength) && v.maxLength >= 1 && v.maxLength <= TEXT_MAX)) {
+    return false;
   }
+  if (v.type === "month" || v.type === "text") return true;
   if (v.type === "int") {
-    // 행 숫자 칸은 options([{ label: "모름", value: "unknown" }])로 선택지를 받는다 — 별도 unknown 문자열은 거절.
-    if (v.unknown !== undefined) return false;
-    if (!isOptionalInt(v.min) || !isOptionalInt(v.max)) return false;
-    if (v.options !== undefined && (!Array.isArray(v.options) || !v.options.every(isRowFieldOption))) return false;
-    return true;
+    if (!isOptionalInt(v.min) || !isOptionalInt(v.max) || v.unknown !== undefined) return false;
+    return v.options === undefined || (Array.isArray(v.options) && v.options.length > 0 && v.options.every(isRowFieldOption));
   }
   if (v.type !== "one" && v.type !== "many") return false;
   return Array.isArray(v.options) && v.options.length > 0 && v.options.every(isRowFieldOption);
@@ -120,6 +120,7 @@ function isRowField(v: unknown): v is ChecklistRowField {
 function hasValidRowsParts(v: Record<string, unknown>): boolean {
   if (!isText(v.list) || !isText(v.rowLabel) || !isText(v.addLabel)) return false;
   if (typeof v.maxRows !== "number" || !Number.isInteger(v.maxRows) || v.maxRows < 1) return false;
+  if (v.blankRows !== undefined && !(typeof v.blankRows === "number" && Number.isInteger(v.blankRows) && v.blankRows >= 0 && v.blankRows <= v.maxRows)) return false;
   if (!Array.isArray(v.fields) || v.fields.length === 0 || !v.fields.every(isRowField)) return false;
   return new Set(v.fields.map((f) => f.id)).size === v.fields.length;
 }
@@ -141,6 +142,7 @@ function isQuestion(v: unknown, cellIds: ReadonlySet<string>, rules: KindRules):
   // 선택지 없이도 받는 값도 정책자금의 여러 개 고르기에만 있다 — 짧은 글자 목록.
   if (v.alsoAccept !== undefined && !(rules.policy && v.type === "many" && Array.isArray(v.alsoAccept) && v.alsoAccept.every(isShortText))) return false;
   if (typeof v.type !== "string" || !rules.questionTypes.includes(v.type)) return false;
+  if (v.hint !== undefined && !(v.type === "text" && typeof v.hint === "string")) return false;
   if (!Array.isArray(v.cells) || !v.cells.every((id) => typeof id === "string" && cellIds.has(id))) return false;
   // rows 질문은 칸 사전을 안 쓰므로 cells 가 비어도 된다.
   if (v.type !== "rows" && v.cells.length === 0) return false;
@@ -150,14 +152,13 @@ function isQuestion(v: unknown, cellIds: ReadonlySet<string>, rules: KindRules):
     if (v.type === "one" && !rules.policy && v.options.some((o: ChecklistOption) => Object.keys(o.set).length > 1)) return false;
   } else if (v.type === "int") {
     if (!isOptionalInt(v.min) || !isOptionalInt(v.max)) return false;
-    if (!rules.policy && v.unknown !== undefined) return false;
-    if (v.unknown !== undefined && typeof v.unknown !== "string") return false;
-    if (v.options !== undefined) {
-      if (!rules.policy || !Array.isArray(v.options) || !v.options.every((o) => isOption(o, cellIds, rules))) return false;
+    // 「모름」 체크 칸과 구간 선택지(v2.2 신용점수 4구간)는 정책자금 숫자 질문에만 있다.
+    if (v.unknown !== undefined && !(rules.policy && isShortText(v.unknown))) return false;
+    if (v.options !== undefined && !(rules.policy && Array.isArray(v.options) && v.options.length > 0 && v.options.every((o) => isOption(o, cellIds, rules)))) {
+      return false;
     }
   } else if (v.type === "text") {
-    if (!rules.policy) return false;
-    if (v.hint !== undefined && typeof v.hint !== "string") return false;
+    if (v.cells.length !== 1) return false;
   } else if (v.type === "months") {
     if (!isRange(v.years) || !isRange(v.months)) return false;
     if (v.options !== undefined && (!Array.isArray(v.options) || !v.options.every((o) => isOption(o, cellIds, rules)))) return false;
@@ -220,14 +221,14 @@ function isCertValue(v: unknown): v is ChecklistValue {
   return v === null || (typeof v === "string" && CHOICES.includes(v)) || (typeof v === "number" && Number.isFinite(v));
 }
 
-/** 정책자금 답 값 — null, 유한한 숫자, 40자 이하 글자. */
+/** 정책자금 답 값 — null, 유한한 숫자, 40자(코드 포인트) 이하 글자. */
 function isPolicyValue(v: unknown): v is ChecklistValue {
-  return v === null || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.length <= TEXT_MAX);
+  return v === null || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && Array.from(v).length <= TEXT_MAX);
 }
 
-function isPolicyRowValue(v: unknown): v is ChecklistRow[string] {
-  if (isPolicyValue(v)) return true;
-  return Array.isArray(v) && v.every((item) => typeof item === "string" && item.length <= TEXT_MAX);
+/** 정책자금 여러 줄 한 칸의 값 — 일반 정책자금 값 또는 짧은 글자 배열(v2.2 대출 성격 등 many 칸). */
+function isPolicyRowValue(v: unknown): v is ChecklistRowValue {
+  return isPolicyValue(v) || (Array.isArray(v) && v.every((item) => isShortText(item)));
 }
 
 function cleanValues(src: Record<string, unknown>, isValue: (v: unknown) => v is ChecklistValue): Record<string, ChecklistValue> {
@@ -246,11 +247,21 @@ function cleanRowValues(src: Record<string, unknown>): ChecklistRow {
   return out;
 }
 
-/** 여러 줄 답 — 목록인 열쇠만, 줄은 객체인 것만, 줄 안의 값은 칸 값 규칙(문자열 배열 포함)으로 거른다. */
+/** 여러 줄 답 — 목록인 열쇠만, 줄은 객체인 것만, 줄 안의 값은 칸 값 규칙으로 거른다. */
 function cleanRows(src: Record<string, unknown>): Record<string, ChecklistRow[]> {
   const out: Record<string, ChecklistRow[]> = {};
   for (const [list, lines] of Object.entries(src)) {
-    if (Array.isArray(lines)) out[list] = lines.filter(isRecord).map(cleanRowValues);
+    if (Array.isArray(lines)) out[list] = lines.filter(isRecord).map((line) => cleanRowValues(line));
+  }
+  return out;
+}
+
+/** 정책자금 머리 칸 넷 — 글자로 적힌 칸만 남긴다. */
+function policyHead(v: Record<string, unknown>): Partial<Pick<ChecklistAnswers, "staff" | "contactName" | "position" | "phone">> {
+  const out: Partial<Pick<ChecklistAnswers, "staff" | "contactName" | "position" | "phone">> = {};
+  for (const id of ["staff", "contactName", "position", "phone"] as const) {
+    const t = v[id];
+    if (typeof t === "string" && Array.from(t).length <= TEXT_MAX) out[id] = t;
   }
   return out;
 }
@@ -258,26 +269,17 @@ function cleanRows(src: Record<string, unknown>): Record<string, ChecklistRow[]>
 /** 답 묶음 — values 가 객체여야 한다. 모양이 틀린 칸 값은 뺀다. rows 가 객체로 있으면 정책자금 답이다. */
 export function parseChecklistAnswers(v: unknown): ChecklistAnswers | null {
   if (!isRecord(v) || !isRecord(v.values) || typeof v.version !== "string") return null;
-  const staff = typeof v.staff === "string" ? v.staff : null;
+  if (isRecord(v.rows)) {
+    return { version: v.version, ...policyHead(v), values: cleanValues(v.values, isPolicyValue), rows: cleanRows(v.rows) };
+  }
+  const values = cleanValues(v.values, isCertValue);
   const contactName = typeof v.contactName === "string" ? v.contactName : null;
   const position = typeof v.position === "string" ? v.position : null;
   const phone = typeof v.phone === "string" ? v.phone : null;
-  if (isRecord(v.rows)) {
-    return {
-      version: v.version,
-      ...(staff !== null ? { staff } : {}),
-      ...(contactName !== null ? { contactName } : {}),
-      ...(position !== null ? { position } : {}),
-      ...(phone !== null ? { phone } : {}),
-      values: cleanValues(v.values, isPolicyValue),
-      rows: cleanRows(v.rows),
-    };
-  }
-  const values = cleanValues(v.values, isCertValue);
   return {
     version: v.version,
     checkedAt: typeof v.checkedAt === "string" ? v.checkedAt : null,
-    staff,
+    staff: typeof v.staff === "string" ? v.staff : null,
     ...(contactName !== null ? { contactName } : {}),
     ...(position !== null ? { position } : {}),
     ...(phone !== null ? { phone } : {}),

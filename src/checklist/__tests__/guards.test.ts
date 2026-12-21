@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { isChecklistSaved, isChecklistSpec, parseChecklistAnswers, parseChecklistShared } from "../guards";
-import { CERT, LOAN, POLICY, certSaved, policyAnswers, policySaved } from "./specs";
+import { CERT, LOAN, LOAN_V1, POLICY, POLICY_V1, certSaved, policyAnswers, policyAnswersV1, policySavedV1 } from "./specs";
 
 type Loose = Record<string, unknown>;
 const copy = (v: unknown) => JSON.parse(JSON.stringify(v)) as Loose;
 
-/** 정책자금 질문지를 복사해 질문 하나를 바꾼다. */
-function policyWith(id: string, patch: Loose): Loose {
-  const spec = copy(POLICY);
+/** 정책자금 질문지를 복사해 질문 하나를 바꾼다 — 기본은 옛 1판, 2판은 셋째 값으로 준다. */
+function policyWith(id: string, patch: Loose, base: unknown = POLICY_V1): Loose {
+  const spec = copy(base);
   for (const g of spec.groups as Loose[]) {
     for (const q of g.questions as Loose[]) if (q.id === id) Object.assign(q, patch);
   }
@@ -16,17 +16,17 @@ function policyWith(id: string, patch: Loose): Loose {
 
 describe("isChecklistSpec — 정책자금", () => {
   it("리포트 앱이 주는 정책자금 질문지를 받는다", () => {
-    expect(isChecklistSpec(POLICY)).toBe(true);
+    expect(isChecklistSpec(POLICY_V1)).toBe(true);
   });
 
   it("모르는 종류는 거절한다", () => {
-    expect(isChecklistSpec({ ...copy(POLICY), kind: "employment" })).toBe(false);
-    expect(isChecklistSpec({ ...copy(POLICY), kind: 1 })).toBe(false);
-    expect(isChecklistSpec({ ...copy(POLICY), kind: null })).toBe(false);
+    expect(isChecklistSpec({ ...copy(POLICY_V1), kind: "employment" })).toBe(false);
+    expect(isChecklistSpec({ ...copy(POLICY_V1), kind: 1 })).toBe(false);
+    expect(isChecklistSpec({ ...copy(POLICY_V1), kind: null })).toBe(false);
   });
 
   it("종류를 빼면 기업인증 규칙으로 보아 정책자금 질문지를 거절한다", () => {
-    const spec = copy(POLICY);
+    const spec = copy(POLICY_V1);
     delete spec.kind;
     expect(isChecklistSpec(spec)).toBe(false);
   });
@@ -44,17 +44,26 @@ describe("isChecklistSpec — 정책자금", () => {
     expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "int", max: "9" }] }))).toBe(false);
     const twice = { id: "a", say: "가", type: "month" };
     expect(isChecklistSpec(policyWith("loans", { fields: [twice, twice] }))).toBe(false);
-    // v2.2부터 글자 칸(text)은 허용한다(금융사·기관명 입력용) — 단 maxLength 모양이 틀리면 거절한다
-    expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "text" }] }))).toBe(true);
-    expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "text", maxLength: 0 }] }))).toBe(false);
+    // 흐린 예 글(hint)은 글 칸에만, 글자로만 받는다
+    expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "text", hint: "예: 대표님" }] }))).toBe(true);
+    expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "text", hint: 3 }] }))).toBe(false);
+    expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "month", hint: "예" }] }))).toBe(false);
   });
 
-  it("「모름」 칸(unknown)은 일반 숫자 질문에서만 문자열로 허용하고, 행 숫자 칸은 options만 허용한다", () => {
-    expect(isChecklistSpec(policyWith("score", { unknown: 1 }))).toBe(false);
+  it("미리 펼치는 빈 줄 수(blankRows)는 0 이상 최대 줄 수 이하의 정수만 받는다", () => {
+    expect(isChecklistSpec(policyWith("loans", { blankRows: 0 }))).toBe(true);
+    expect(isChecklistSpec(policyWith("loans", { blankRows: 1 }))).toBe(true);
+    expect(isChecklistSpec(policyWith("loans", { blankRows: -1 }))).toBe(false);
+    expect(isChecklistSpec(policyWith("loans", { blankRows: 1.5 }))).toBe(false);
+    expect(isChecklistSpec(policyWith("loans", { blankRows: "1" }))).toBe(false);
+    expect(isChecklistSpec(policyWith("loans", { blankRows: 21, maxRows: 20 }))).toBe(false);
+  });
+
+  it("「모름」 칸(unknown)은 정책자금 숫자 질문에만 짧은 글로 받고, 줄 안 숫자 칸에는 받지 않는다", () => {
     expect(isChecklistSpec(policyWith("score", { unknown: "모름" }))).toBe(true);
+    expect(isChecklistSpec(policyWith("score", { unknown: 1 }))).toBe(false);
+    expect(isChecklistSpec(policyWith("score", { unknown: "가".repeat(41) }))).toBe(false);
     expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "int", unknown: "모름" }] }))).toBe(false);
-    expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "int", unknown: 1 }] }))).toBe(false);
-    expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "int", options: [{ label: "모름", value: "unknown" }] }] }))).toBe(true);
     expect(isChecklistSpec(policyWith("loans", { fields: [{ id: "a", say: "가", type: "int", min: 0, max: 9 }] }))).toBe(true);
   });
 
@@ -66,10 +75,38 @@ describe("isChecklistSpec — 정책자금", () => {
   });
 });
 
+describe("isChecklistSpec — 정책자금 2판(대표님 PDF 12/17)", () => {
+  it("리포트 앱이 주는 2판 질문지(머리 칸 넷·밑줄 칸·「모름」 숫자 칸·빈 줄 하나)를 받는다", () => {
+    expect(isChecklistSpec(POLICY)).toBe(true);
+    expect(POLICY.version).toBe("policy-fund-v2");
+    expect(POLICY.header.map((h) => h.id)).toEqual(["staff", "contactName", "position", "phone"]);
+  });
+
+  it("글 질문(text)은 칸이 하나여야 하고, 흐린 예 글은 글자만 받는다", () => {
+    expect(isChecklistSpec(policyWith("left", { cells: ["loan.left", "loan.has"] }, POLICY))).toBe(false);
+    expect(isChecklistSpec(policyWith("left", { hint: 1 }, POLICY))).toBe(false);
+    expect(isChecklistSpec(policyWith("left", { hint: undefined }, POLICY))).toBe(true);
+  });
+
+  it("흐린 예 글은 글 질문이 아니면 거절한다", () => {
+    expect(isChecklistSpec(policyWith("overdue", { hint: "예" }, POLICY))).toBe(false);
+    expect(isChecklistSpec(policyWith("score", { hint: "예" }, POLICY))).toBe(false);
+  });
+
+  it("기업인증은 글 질문·「모름」 숫자 칸을 받지 않는다", () => {
+    const text = copy(CERT);
+    (((text.groups as Loose[])[0].questions as Loose[])[2] as Loose).type = "text";
+    expect(isChecklistSpec(text)).toBe(false);
+    const unknown = copy(CERT);
+    (((unknown.groups as Loose[])[0].questions as Loose[])[2] as Loose).unknown = "모름";
+    expect(isChecklistSpec(unknown)).toBe(false);
+  });
+});
+
 describe("isChecklistSpec — 이어지는 질문·함께 받는 값(정책자금)", () => {
   it("서버가 주는 정책자금 질문지(when·keepOthers·alsoAccept·여러 칸을 적는 「아니오」·빈 묶음 제목)를 받는다", () => {
-    expect(isChecklistSpec(POLICY)).toBe(true);
-    const spec = copy(POLICY);
+    expect(isChecklistSpec(POLICY_V1)).toBe(true);
+    const spec = copy(POLICY_V1);
     expect((spec.groups as Loose[])[0].title).toBe("");
   });
 
@@ -95,7 +132,7 @@ describe("isChecklistSpec — 이어지는 질문·함께 받는 값(정책자�
     expect(isChecklistSpec(policyWith("loans", { when: { cell: "credit.score", value: "yes" } }))).toBe(false);
     // 이어지는 질문 자기 칸 — 앞 질문(arrears)의 칸은 arrears.has 하나뿐이다
     expect(isChecklistSpec(policyWith("arrearsKind", { when: { cell: "arrears.nationalTax", value: "yes" } }))).toBe(false);
-    const reordered = copy(POLICY);
+    const reordered = copy(POLICY_V1);
     ((reordered.groups as Loose[])[0].questions as Loose[]).reverse();
     expect(isChecklistSpec(reordered)).toBe(false);
   });
@@ -175,7 +212,7 @@ describe("isChecklistSpec — 기업인증은 전과 같다", () => {
     expect(isChecklistSpec(choice)).toBe(false);
 
     const rows = copy(CERT);
-    const loans = (copy(POLICY).groups as Loose[])[0].questions as Loose[];
+    const loans = (copy(POLICY_V1).groups as Loose[])[0].questions as Loose[];
     ((rows.groups as Loose[])[0].questions as Loose[]).push(loans[1]);
     expect(isChecklistSpec(rows)).toBe(false);
   });
@@ -183,21 +220,35 @@ describe("isChecklistSpec — 기업인증은 전과 같다", () => {
 
 describe("parseChecklistAnswers", () => {
   it("정책자금 답은 줄까지 그대로 돌려주고 머리 칸을 붙이지 않는다", () => {
-    const answers = policyAnswers({ values: { "credit.overdue": "yes", "arrears.localTax": "unknown" }, rows: { loans: [LOAN, { place: "policy", left: 0 }] } });
+    const answers = policyAnswersV1({ values: { "credit.overdue": "yes", "arrears.localTax": "unknown" }, rows: { loans: [LOAN_V1, { place: "policy", left: 0 }] } });
     expect(parseChecklistAnswers(answers)).toEqual(answers);
   });
 
-  it("줄·칸의 모양이 틀린 값은 빼고, v2.2 중복 선택 배열(string[])은 보존한다", () => {
+  it("줄·칸의 모양이 틀린 값은 뺀다", () => {
     const parsed = parseChecklistAnswers({
       version: "policy-fund-v1",
       values: { "credit.score": { a: 1 }, "loan.has": "가".repeat(41), "arrears.localTax": "yes" },
-      rows: { loans: [{ borrowed: 5, nature: ["credit", "facility"], badArr: [1], badObj: { x: 1 }, left: Number.NaN }, "줄 아님"], bad: "목록 아님" },
+      rows: { loans: [{ borrowed: 5, place: [1], badObj: { x: 1 }, left: Number.NaN }, "줄 아님"], bad: "목록 아님" },
     });
     expect(parsed).toEqual({
       version: "policy-fund-v1",
       values: { "arrears.localTax": "yes" },
-      rows: { loans: [{ borrowed: 5, nature: ["credit", "facility"] }] },
+      rows: { loans: [{ borrowed: 5 }] },
     });
+  });
+
+  it("정책자금 2판 답은 머리 칸 넷을 글자일 때만 남긴다(40자까지)", () => {
+    const answers = policyAnswers({
+      staff: "김사무",
+      contactName: "홍길동",
+      position: "대표",
+      phone: "010-1234-5678",
+      values: { "loan.left": "3,000만원", "credit.score": "unknown" },
+      rows: { loans: [LOAN] },
+    });
+    expect(parseChecklistAnswers(answers)).toEqual(answers);
+    const parsed = parseChecklistAnswers({ ...answers, staff: 3, contactName: null, position: "가".repeat(41), checkedAt: "2026-12-17" });
+    expect(parsed).toEqual({ version: "policy-fund-v2", phone: "010-1234-5678", values: answers.values, rows: answers.rows });
   });
 
   it("rows 가 없는 답은 전과 같이 yes·no·unknown·숫자만 받고 머리 칸을 채운다", () => {
@@ -214,8 +265,8 @@ describe("parseChecklistAnswers", () => {
 
 describe("isChecklistSaved", () => {
   it("정책자금 기록은 리포트 상태가 없어도 받는다", () => {
-    expect(isChecklistSaved(policySaved())).toBe(true);
-    expect(isChecklistSaved({ ...policySaved(), savedAt: 1 })).toBe(false);
+    expect(isChecklistSaved(policySavedV1())).toBe(true);
+    expect(isChecklistSaved({ ...policySavedV1(), savedAt: 1 })).toBe(false);
   });
 
   it("기업인증 기록은 리포트 상태가 있어야 한다", () => {

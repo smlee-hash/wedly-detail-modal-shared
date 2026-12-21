@@ -12,10 +12,10 @@ import {
   setRowText,
   splitMonth,
 } from "../rows";
-import { CERT, LOAN, NOW, POLICY, policyAnswers, questionOf } from "./specs";
+import { CERT, LOAN_V1, NOW, POLICY_V1, policyAnswersV1, questionOf } from "./specs";
 
-const LOANS = questionOf(POLICY, "loans");
-const blank = (): ChecklistForm => formFromAnswers(POLICY, null, NOW);
+const LOANS = questionOf(POLICY_V1, "loans");
+const blank = (): ChecklistForm => formFromAnswers(POLICY_V1, null, NOW);
 const rowsOf = (f: ChecklistForm) => f.rows?.loans ?? [];
 
 describe("줄 더하기·지우기", () => {
@@ -75,11 +75,11 @@ describe("줄 안의 칸", () => {
 
 describe("빈 줄 버리기", () => {
   it("아무것도 안 적은 줄만 버리고, 버릴 것이 없으면 같은 폼을 돌려준다", () => {
-    const filled = formFromAnswers(POLICY, policyAnswers({ rows: { loans: [LOAN] } }), NOW);
-    expect(dropBlankRows(POLICY, filled)).toBe(filled);
+    const filled = formFromAnswers(POLICY_V1, policyAnswersV1({ rows: { loans: [LOAN_V1] } }), NOW);
+    expect(dropBlankRows(POLICY_V1, filled)).toBe(filled);
     const f = addRow(filled, LOANS);
     const spaced = setRowText(f, LOANS, 1, "left", "   ");
-    expect(rowsOf(dropBlankRows(POLICY, spaced))).toEqual(rowsOf(filled));
+    expect(rowsOf(dropBlankRows(POLICY_V1, spaced))).toEqual(rowsOf(filled));
   });
 
   it("여러 줄 질문이 없는 질문지는 폼을 그대로 돌려준다", () => {

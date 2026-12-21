@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
-// 정책자금 창은 승인 시안(노션 NO.1003) 그대로 다룬다 — 닫으면 저장하지 않은 답을 버리고, 막·차림표 바깥 누름으로는 닫히지 않으며,
-// ESC 는 차림표가 열려 있어도 창을 닫고, 알림 줄은 선택지·네모를 고를 때만 지우고, 숫자 칸은 숫자 아닌 글자를 바로 지운다(8자리까지).
-// 기업인증 창은 지금 그대로다(막을 누르면 닫힘).
+// 정책자금 창은 승인 시안 2판(노션 NO.1003, 대표님 PDF 12/17) 그대로 다룬다 — 닫으면 저장하지 않은 답을 버리고, 막·차림표 바깥 누름으로는 닫히지 않으며,
+// ESC 는 차림표가 열려 있어도 창을 닫고, 알림 줄은 선택지·네모를 고를 때만 지우고, 숫자 칸은 숫자 아닌 글자를 바로 지운다(max 의 자릿수까지).
+// 머리 칸 넷·밑줄 글 칸·「모름」 숫자 칸·처음부터 펼친 빈 줄 하나도 여기서 본다. 기업인증 창은 지금 그대로다(막을 누르면 닫힘).
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChecklistBars } from "../ChecklistBars";
 import type { ChecklistClient } from "../client";
-import type { ChecklistKind } from "../types";
+import type { ChecklistAnswers, ChecklistKind } from "../types";
 import { CERT, POLICY, policySaved } from "./specs";
 
 const FIX_RED = "빨간 글씨 칸을 고친 뒤 다시 눌러 주세요.";
@@ -41,6 +41,34 @@ const menuCount = () => document.body.querySelectorAll('[role="menu"]').length;
 const notice = () => document.body.querySelector('[role="dialog"] [role="status"]')?.textContent ?? "";
 const pressed = (text: string) => button(text).getAttribute("aria-pressed");
 const numberInputs = () => [...document.body.querySelectorAll<HTMLInputElement>('[role="dialog"] input[inputmode="numeric"]')];
+const labelled = (name: string) => {
+  const found = document.body.querySelector<HTMLInputElement>(`[role="dialog"] input[aria-label="${name}"]`);
+  if (!found) throw new Error(`칸 없음: ${name}`);
+  return found;
+};
+const headInput = (label: string) => {
+  const lab = [...document.body.querySelectorAll<HTMLLabelElement>('[role="dialog"] label')].find((l) => l.textContent?.trim() === label);
+  if (!lab) throw new Error(`머리 칸 없음: ${label}`);
+  return document.getElementById(lab.htmlFor) as HTMLInputElement;
+};
+/** 신용점수 숫자 칸 옆 「모름」 — 앞 묶음의 여러 개 고르기에도 「모름」 네모가 있어 숫자 칸과 같은 줄에서 찾는다. */
+const unknownBox = () => {
+  const line = numberInputs()[0].parentElement!.parentElement!;
+  const lab = [...line.querySelectorAll("label")].find((l) => l.textContent?.trim() === "모름");
+  return lab!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+};
+const rowDeletes = () => [...document.body.querySelectorAll('[role="dialog"] button')].filter((b) => b.textContent?.trim() === "지우기");
+
+/** 저장 요청에 실린 답을 모은다. */
+function savingClient(sent: ChecklistAnswers[]): ChecklistClient {
+  const client = fakeClient();
+  const save = client.saveChecklist;
+  client.saveChecklist = async (row, answers, ...rest) => {
+    sent.push(answers);
+    return save(row, answers, ...rest);
+  };
+  return client;
+}
 
 function button(text: string): HTMLButtonElement {
   const found = [...document.body.querySelectorAll("button")].find((b) => b.textContent?.trim() === text);
@@ -77,24 +105,27 @@ describe("정책자금 창 — 닫으면 저장하지 않은 답을 버린다", 
     ["ESC", escape],
   ])("%s 로 닫았다 다시 열면 마지막 저장본(없으면 빈 창)", async (_how, close) => {
     await openBar(`discard-${_how}`);
-    await click(button("예"));
-    expect(button("지우기").textContent).toBe("지우기");
+    await click(button("있음"));
+    await type(labelled("빌린 돈 1 어디서 빌렸나요?"), "신용보증재단");
+    await click(button("+ 빌린 돈 추가"));
+    expect(rowDeletes()).toHaveLength(2);
     await close();
     expect(dialog()).toBeNull();
     await click(document.body.querySelector("button[aria-haspopup]")!);
-    expect(pressed("예")).toBe("false");
-    expect([...document.body.querySelectorAll("button")].some((b) => b.textContent?.includes("지우기"))).toBe(false);
+    expect(pressed("있음")).toBe("false");
+    expect(rowDeletes()).toHaveLength(1);
+    expect(labelled("빌린 돈 1 어디서 빌렸나요?").value).toBe("");
   });
 
   it("저장한 뒤 고치다 닫으면 저장한 답으로 돌아간다", async () => {
     await openBar("discard-after-save");
-    await click(button("아니오"));
+    await click(button("없음"));
     await click(button("저장"));
-    await click(button("예"));
+    await click(button("있음"));
     await click(button("닫기"));
     await click(document.body.querySelector("button[aria-haspopup]")!);
-    expect(pressed("아니오")).toBe("true");
-    expect(pressed("예")).toBe("false");
+    expect(pressed("없음")).toBe("true");
+    expect(pressed("있음")).toBe("false");
   });
 
   it("저장 응답 전에 닫아도 다시 열면 저장한 답이 보이고 알림은 없다", async () => {
@@ -103,12 +134,12 @@ describe("정책자금 창 — 닫으면 저장하지 않은 답을 버린다", 
     const save = client.saveChecklist;
     client.saveChecklist = (...args) => new Promise((done) => (finish = () => done(save(...args))));
     await openBar("discard-slow-save", client);
-    await click(button("아니오"));
+    await click(button("없음"));
     await click(button("저장"));
     await click(button("닫기"));
     await act(async () => finish());
     await click(document.body.querySelector("button[aria-haspopup]")!);
-    expect(pressed("아니오")).toBe("true");
+    expect(pressed("없음")).toBe("true");
     expect(notice()).toBe("");
   });
 });
@@ -167,11 +198,12 @@ describe("정책자금 창 — 막·차림표·ESC", () => {
 describe("정책자금 창 — 알림 줄", () => {
   it("글자 입력으로는 「저장했습니다.」가 남고 선택지를 고르면 지워진다", async () => {
     await openBar("notice-type");
-    await click(button("아니오"));
+    await click(button("없음"));
     await click(button("저장"));
     await type(numberInputs()[0], "700");
+    await type(labelled("아직 갚을 돈이 얼마나 남았나요?"), "3,000만원");
     expect(notice()).toBe("저장했습니다.");
-    await click(button("예"));
+    await click(button("있음"));
     expect(notice()).toBe("");
   });
 
@@ -180,34 +212,121 @@ describe("정책자금 창 — 알림 줄", () => {
     await type(numberInputs()[0], "1500");
     await click(button("저장"));
     expect(notice()).toBe(FIX_RED);
-    await type(numberInputs()[0], "15000");
+    await type(numberInputs()[0], "1600");
     expect(notice()).toBe(FIX_RED);
     await click(button("저장"));
-    await click(button("아니오"));
+    await click(button("없음"));
     expect(notice()).toBe("");
     expect(dialog()!.textContent).toContain("0에서 1000 사이 숫자로 적어 주세요.");
   });
 });
 
-describe("정책자금 숫자 칸", () => {
-  it("숫자 아닌 글자를 바로 지우고 8자리까지만 받는다", async () => {
+describe("정책자금 숫자 칸·「모름」", () => {
+  it("숫자 아닌 글자를 바로 지우고 신용점수 최댓값(1000)의 자릿수(4자리)까지만 받는다", async () => {
     await openBar("digits");
-    const score = numberInputs()[0];
-    await type(score, "7a4,2");
+    expect(numberInputs()).toHaveLength(1);
+    expect(numberInputs()[0].getAttribute("aria-label")).toBe("대표님 신용점수가 몇 점인지 아세요?");
+    expect(numberInputs()[0].className.split(/\s+/)).toContain("w-[104px]");
+    await type(numberInputs()[0], "7a4,2");
     expect(numberInputs()[0].value).toBe("742");
-    await type(numberInputs()[0], "12345678");
-    expect(numberInputs()[0].value).toBe("12345678");
-    await type(numberInputs()[0], "123456789");
-    expect(numberInputs()[0].value).toBe("12345678");
+    await type(numberInputs()[0], "1000");
+    expect(numberInputs()[0].value).toBe("1000");
+    await type(numberInputs()[0], "10000");
+    expect(numberInputs()[0].value).toBe("1000");
   });
 
-  it("대출의 년·월 칸은 76px 이다", async () => {
-    await openBar("month-width");
-    await click(button("예"));
-    const year = document.body.querySelector<HTMLInputElement>('input[aria-label="년"]')!;
-    const month = document.body.querySelector<HTMLInputElement>('input[aria-label="월"]')!;
-    expect(year.className.split(/\s+/)).toContain("w-[76px]");
-    expect(month.className.split(/\s+/)).toContain("w-[76px]");
+  it("「모름」을 켜면 숫자 칸이 비고 잠기며 저장하면 unknown, 끄면 다시 적을 수 있다", async () => {
+    const sent: ChecklistAnswers[] = [];
+    await openBar("score-unknown", savingClient(sent));
+    await type(numberInputs()[0], "1500");
+    await click(button("저장"));
+    expect(dialog()!.textContent).toContain("0에서 1000 사이 숫자로 적어 주세요.");
+    await click(unknownBox());
+    expect(unknownBox().checked).toBe(true);
+    expect(numberInputs()[0].value).toBe("");
+    expect(numberInputs()[0].disabled).toBe(true);
+    await click(button("저장"));
+    expect(sent[sent.length - 1]?.values["credit.score"]).toBe("unknown");
+    await click(unknownBox());
+    expect(numberInputs()[0].disabled).toBe(false);
+    await type(numberInputs()[0], "820");
+    await click(button("저장"));
+    expect(sent[sent.length - 1]?.values["credit.score"]).toBe(820);
+  });
+});
+
+describe("정책자금 2판 — 머리 칸·밑줄 글 칸·빌린 돈 줄", () => {
+  it("머리 칸은 사무장·성명·직책·연락처 넷이고(확인 날짜 없음) 저장하면 답에 함께 간다", async () => {
+    const sent: ChecklistAnswers[] = [];
+    await openBar("head", savingClient(sent));
+    expect(dialog()!.querySelector('input[type="date"]')).toBeNull();
+    expect(headInput("연락처").type).toBe("tel");
+    expect(headInput("연락처").inputMode).toBe("tel");
+    expect(headInput("사무장").inputMode).toBe("");
+    await type(headInput("사무장"), "김사무");
+    await type(headInput("성명"), "홍길동");
+    await type(headInput("직책"), "대표");
+    await type(headInput("연락처"), "010-1234-5678");
+    await click(button("저장"));
+    expect(sent[sent.length - 1]).toMatchObject({ version: "policy-fund-v2", staff: "김사무", contactName: "홍길동", position: "대표", phone: "010-1234-5678" });
+    expect(sent[sent.length - 1]).not.toHaveProperty("checkedAt");
+  });
+
+  it("빌린 돈은 처음부터 빈 줄 하나가 펼쳐져 있고, 세 칸(누가·어디서·언제)에 흐린 예 글이 있다", async () => {
+    await openBar("rows-blank");
+    expect(rowDeletes()).toHaveLength(1);
+    expect(labelled("빌린 돈 1 누구 이름으로 빌렸나요?").placeholder).toBe("예: 대표님, 회사");
+    expect(labelled("빌린 돈 1 어디서 빌렸나요?").placeholder).toBe("예: 신용보증재단, ○○은행");
+    expect(labelled("빌린 돈 1 언제 빌렸나요?").placeholder).toBe("예: 2023년 5월");
+    expect(labelled("아직 갚을 돈이 얼마나 남았나요?").placeholder).toBe("예: 3,000만원");
+    const fields = labelled("빌린 돈 1 누구 이름으로 빌렸나요?").closest('[role="group"]')!.parentElement!;
+    expect(fields.className.split(/\s+/)).toEqual(expect.arrayContaining(["grid-cols-3", "max-[681px]:grid-cols-1"]));
+  });
+
+  it("하나뿐인 줄을 지우면 빈 줄 하나가 다시 생기고, 여러 줄이면 그 줄만 지운다", async () => {
+    await openBar("rows-delete");
+    await type(labelled("빌린 돈 1 누구 이름으로 빌렸나요?"), "대표님");
+    await click(rowDeletes()[0]);
+    expect(rowDeletes()).toHaveLength(1);
+    expect(labelled("빌린 돈 1 누구 이름으로 빌렸나요?").value).toBe("");
+    await click(button("+ 빌린 돈 추가"));
+    await type(labelled("빌린 돈 2 누구 이름으로 빌렸나요?"), "회사");
+    await click(rowDeletes()[0]);
+    expect(rowDeletes()).toHaveLength(1);
+    expect(labelled("빌린 돈 1 누구 이름으로 빌렸나요?").value).toBe("회사");
+  });
+
+  it("빈 줄은 버리고 적은 줄과 남은 돈 글을 그대로 저장한다 — 화면의 빈 줄은 저장 뒤에도 그대로다", async () => {
+    const sent: ChecklistAnswers[] = [];
+    await openBar("rows-save", savingClient(sent));
+    await click(button("있음"));
+    await click(button("+ 빌린 돈 추가"));
+    await type(labelled("빌린 돈 2 누구 이름으로 빌렸나요?"), "대표님");
+    await type(labelled("빌린 돈 2 어디서 빌렸나요?"), "신용보증재단");
+    await type(labelled("빌린 돈 2 언제 빌렸나요?"), "2023년 5월");
+    await click(button("+ 빌린 돈 추가"));
+    await type(labelled("아직 갚을 돈이 얼마나 남았나요?"), "  3,000만원 ");
+    await click(button("저장"));
+    expect(sent[sent.length - 1]?.rows).toEqual({ loans: [{ who: "대표님", lender: "신용보증재단", borrowedAt: "2023년 5월" }] });
+    expect(dialog()!.querySelectorAll('[aria-label$=" 지우기"]')).toHaveLength(3);
+    expect(labelled("빌린 돈 2 누구 이름으로 빌렸나요?").value).toBe("대표님");
+    expect(sent[sent.length - 1]?.values["loan.left"]).toBe("3,000만원");
+    expect(sent[sent.length - 1]?.values["loan.has"]).toBe("yes");
+  });
+
+  it("글 칸은 40자까지만 받는다", async () => {
+    await openBar("text-max");
+    expect(labelled("아직 갚을 돈이 얼마나 남았나요?").maxLength).toBe(40);
+    expect(labelled("빌린 돈 1 어디서 빌렸나요?").maxLength).toBe(40);
+  });
+
+  it("큰 창의 머리 칸은 네 칸 격자(좁으면 두 칸), 묶음 제목은 17px 글이다", async () => {
+    await openBar("large-layout");
+    const grid = headInput("사무장").parentElement!.parentElement!;
+    expect(grid.className.split(/\s+/)).toEqual(expect.arrayContaining(["grid-cols-4", "max-[681px]:grid-cols-2"]));
+    const title = [...dialog()!.querySelectorAll("h4")].map((h) => h.textContent);
+    expect(title).toEqual(["정책자금 • 빌린 돈", "정책자금 • 못 갚은 돈 • 신용 • 세금"]);
+    expect(dialog()!.querySelector("h4 > span")!.className.split(/\s+/)).toContain("text-wedly-page");
   });
 });
 

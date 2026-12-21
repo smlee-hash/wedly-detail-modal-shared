@@ -4,7 +4,7 @@
 // 오류를 칸에 붙이는 글은 field-errors.ts 에 있다.
 import { alignLeads, optionOn, positiveCells } from "./follow";
 import { isRecord } from "./guards";
-import { buildFormRows, cleanFormRows, formRowsFromAnswers, isQuestionShown, isRowsQuestion, parseCountText, rowsQuestions, storedRowsFromForm, type FormRow } from "./rows";
+import { blankFormRows, buildFormRows, cleanFormRows, formRowsFromAnswers, isBlankFormRow, isQuestionShown, isRowsQuestion, parseCountText, parseFreeText, rowsQuestions, storedRowsFromForm, type FormRow } from "./rows";
 import { todayKst } from "./summary";
 import type { ChecklistAnswers, ChecklistCell, ChecklistFieldError, ChecklistOption, ChecklistOptionValue, ChecklistQuestion } from "./types";
 import type { ChecklistRow, ChecklistSaved, ChecklistShared, ChecklistSpec, ChecklistValue } from "./types";
@@ -29,7 +29,7 @@ export type ChecklistForm = {
   contactName: string;
   position: string;
   phone: string;
-  /** 정본에 있는 칸 id 별 값(one/many/months-alone) */
+  /** 정본에 있는 칸 id 별 값(one/many/months-alone, int 의 「모름」 "unknown", text 는 적은 글자 그대로) */
   values: Record<string, ChecklistValue>;
   /** int 질문 칸 — 입력한 글자 그대로 */
   intText: Record<string, string>;
@@ -88,12 +88,13 @@ export function formFromAnswers(spec: ChecklistSpec, answers: ChecklistAnswers |
   const allowed = optionValuesByCell(spec);
 
   for (const c of spec.cells) {
-    let raw = srcValues[c.id];
-    // 구 policy-fund-v2 호환: 연체 "yes" → v2.2 "current" 자동 매핑
-    if (c.id === "credit.overdue" && raw === "yes" && allowed.get(c.id)?.has("current") && !allowed.get(c.id)?.has("yes")) {
-      raw = "current";
-    }
-    values[c.id] = raw === undefined ? null : allowedValue(c, raw, allowed);
+    const raw = srcValues[c.id];
+    // 구 policy-fund-v2 호환: 과거 credit.overdue="yes" 저장본은 v2.2 "current" 로 매핑한다.
+    const mapped =
+      c.id === "credit.overdue" && raw === "yes" && !allowed.get(c.id)?.has("yes") && allowed.get(c.id)?.has("current")
+        ? "current"
+        : raw;
+    values[c.id] = mapped === undefined ? null : allowedValue(c, mapped, allowed);
   }
 
   // v1 저장본 호환: 체납 두 칸이 부분 입력(예 아님·둘 다 아니오 아님·하나라도 채움)이면 모름으로 맞춘다
@@ -110,18 +111,24 @@ export function formFromAnswers(spec: ChecklistSpec, answers: ChecklistAnswers |
     if (q.type === "int") {
       const id = q.cells[0];
       const v = values[id];
-      const allowedOpt = typeof v === "string" && (q.options ?? []).some((o) => o.set[id] === v);
-      const allowedUnknown = q.unknown !== undefined && v === "unknown";
+      const optValues = new Set((q.options ?? []).map((o) => o.set[id]).filter((x): x is ChecklistOptionValue => x !== undefined));
       if (typeof v === "number" && Number.isInteger(v)) {
         intText[id] = String(v);
         values[id] = v;
-      } else if (allowedOpt || allowedUnknown) {
+      } else if (q.unknown && v === "unknown") {
+        intText[id] = "";
+        values[id] = "unknown";
+      } else if (v !== null && v !== undefined && optValues.has(v)) {
         intText[id] = "";
         values[id] = v;
       } else {
         intText[id] = "";
         values[id] = null;
       }
+    } else if (q.type === "text") {
+      const id = q.cells[0];
+      const tv = values[id];
+      values[id] = typeof tv === "string" && tv.trim() !== "" ? tv : null;
     } else if (q.type === "months") {
       const id = q.cells[0];
       const v = values[id];
@@ -137,7 +144,21 @@ export function formFromAnswers(spec: ChecklistSpec, answers: ChecklistAnswers |
     }
   }
 
-  const rows = buildFormRows(spec, (q) => formRowsFromAnswers(q, answers?.rows?.[q.list]));
+  // 아직 답이 없으면 빈 줄을 미리 펼친다. 저장한 답에 줄이 없으면 「추가」 단추만 둔다(승인 시안과 같다).
+  const rows = buildFormRows(spec, (q) => (answers ? formRowsFromAnswers(q, answers.rows?.[q.list]) : blankFormRows(q)));
+  // 구 v2 저장본·v2.2 호환(NO.1051): 구 v2에서는 loans 에 when 이 없어 loan.has=null 인 정상 저장본이 존재한다.
+  // v1 계약(follow-lead.test.ts)은 보존하되 v2·v2.2 에서 실제 대출 줄이 있고 앞 조건이 비어 있거나 "unknown"이면(명시적 "no" 제외)
+  // 앞 질문을 조건 값("yes")으로 맞춰 숨김·저장 시 삭제를 막는다.
+  if (answers && rows && spec.version !== "policy-fund-v1" && answers.version !== "policy-fund-v1") {
+    for (const q of rowsQuestions(spec)) {
+      if (!q.when) continue;
+      const lines = rows[q.list] ?? [];
+      const cur = values[q.when.cell];
+      if ((cur === null || cur === "unknown") && lines.some((line) => !isBlankFormRow(q, line))) {
+        values[q.when.cell] = q.when.value;
+      }
+    }
+  }
   const hasDateHeader = spec.header.some((h) => h.id === "checkedAt");
   return {
     checkedAt: hasDateHeader ? (answers ? (typeof answers.checkedAt === "string" ? answers.checkedAt : "") : todayKst(now)) : "",
@@ -250,26 +271,34 @@ export function toggleMany(form: ChecklistForm, q: ChecklistQuestion, opt: Check
   return { ...form, values: next };
 }
 
-/** int 질문 입력 글자 바꾸기 — 숫자를 적으면 함께 쓰는 구간·모름 선택을 비운다. */
+/** int 질문 입력 글자 바꾸기(검사는 저장·PDF 때). 숫자를 적으면 「모름」이나 구간 선택지가 꺼진다. */
 export function setIntText(form: ChecklistForm, cellId: string, text: string): ChecklistForm {
-  const nextValues = text.trim() !== "" && typeof form.values[cellId] === "string" ? { ...form.values, [cellId]: null } : form.values;
-  return { ...form, values: nextValues, intText: { ...form.intText, [cellId]: text } };
+  const cur = form.values[cellId];
+  const values = typeof cur === "string" ? { ...form.values, [cellId]: null } : form.values;
+  return { ...form, values, intText: { ...form.intText, [cellId]: text } };
 }
 
-/** int 질문의 구간·모름 선택지 고르기 — 선택하면 숫자 입력을 비우고, 같은 걸 다시 누르면 해제한다. */
+/** int 질문의 구간·모름 선택지 고르기(v2.2 신용점수 4구간 등) — 켜면 숫자 글을 비우고 선택 값을 담고, 다시 누르면 비운다. */
 export function pickIntOption(form: ChecklistForm, q: ChecklistQuestion, opt: ChecklistOption): ChecklistForm {
   const id = q.cells[0];
-  const was = isOptionSelected(opt, form);
+  if (id === undefined) return form;
+  if (isOptionSelected(opt, form)) {
+    return { ...form, values: { ...form.values, [id]: null } };
+  }
   const nextValues = { ...form.values };
-  nextValues[id] = was ? null : (opt.set[id] ?? null);
-  return {
-    ...form,
-    values: nextValues,
-    intText: was ? form.intText : { ...form.intText, [id]: "" },
-  };
+  for (const [k, v] of Object.entries(opt.set)) nextValues[k] = v;
+  return { ...form, values: nextValues, intText: { ...form.intText, [id]: "" } };
 }
 
-/** text 질문 입력 글자 바꾸기. */
+/** int 질문의 「모름」 체크(정책자금) — 켜면 숫자 글을 비우고 "unknown", 끄면 빈 값. */
+export function toggleIntUnknown(form: ChecklistForm, q: ChecklistQuestion): ChecklistForm {
+  const id = q.cells[0];
+  if (!q.unknown || id === undefined) return form;
+  if (form.values[id] === "unknown") return { ...form, values: { ...form.values, [id]: null } };
+  return { ...form, values: { ...form.values, [id]: "unknown" }, intText: { ...form.intText, [id]: "" } };
+}
+
+/** text 질문(밑줄 칸) 글자 바꾸기 — 적은 그대로 두고 검사·다듬기는 저장 때. */
 export function setTextValue(form: ChecklistForm, cellId: string, text: string): ChecklistForm {
   return { ...form, values: { ...form.values, [cellId]: text === "" ? null : text } };
 }
@@ -293,8 +322,16 @@ export function toggleMonthsOption(form: ChecklistForm, cellId: string, opt: Che
 
 type Header = Record<"checkedAt" | "staff" | "contactName" | "position" | "phone", string | null>;
 
-/** 머리 글자 칸 — 앞뒤 공백을 떼고 40자를 넘으면 오류를 더한다. 비면 null. */
-function headerText(text: string | undefined, field: string, message: string, errors: ChecklistFieldError[]): string | null {
+/**
+ * 머리 글자 칸 — 앞뒤 공백을 떼고 40자를 넘으면 오류를 더한다. 비면 null.
+ * 정책자금은 리포트 앱 검사와 같게 글 칸처럼 다듬는다(NFKC·숨은 글자·빈칸 줄이기, 40자는 글자 수로 센다).
+ */
+function headerText(text: string | undefined, field: string, message: string, errors: ChecklistFieldError[], policy: boolean): string | null {
+  if (policy) {
+    const parsed = parseFreeText(text ?? "");
+    if (parsed.error !== undefined) errors.push({ field, message });
+    return typeof parsed.value === "string" ? parsed.value : null;
+  }
   const t = (text ?? "").trim();
   if (t.length > STAFF_MAX) errors.push({ field, message });
   return t ? t : null;
@@ -314,25 +351,25 @@ function headerFromForm(spec: ChecklistSpec, form: ChecklistForm, today: string,
   }
 
   const staffLabel = spec.header.find((h) => h.id === "staff")?.label ?? "사무장";
+  const policy = spec.kind === "policy-fund";
   return {
     checkedAt,
-    staff: headerText(form.staff, "staff", `${staffLabel} 이름은 ${STAFF_MAX}자 이내로 적어 주세요.`, errors),
-    contactName: headerText(form.contactName, "contactName", MSG_CONTACT_NAME, errors),
-    position: headerText(form.position, "position", MSG_POSITION, errors),
-    phone: headerText(form.phone, "phone", MSG_PHONE, errors),
+    staff: headerText(form.staff, "staff", `${staffLabel} 이름은 ${STAFF_MAX}자 이내로 적어 주세요.`, errors, policy),
+    contactName: headerText(form.contactName, "contactName", MSG_CONTACT_NAME, errors, policy),
+    position: headerText(form.position, "position", MSG_POSITION, errors, policy),
+    phone: headerText(form.phone, "phone", MSG_PHONE, errors, policy),
   };
 }
 
 /**
  * 폼 → 답 묶음. 정본에 있는 칸만 담는다. 틀린 칸이 있으면 칸별 오류를 한꺼번에 돌려준다.
- * 정책자금은 머리 칸 없이 {version, values, rows} 만 담고, 빈 줄은 버린다(오류의 줄 번호는 버리기 전 화면 줄 번호).
+ * 정책자금은 정본 header 에 있는 머리 칸(빈칸은 null)과 {version, values, rows} 를 담고, 빈 줄은 버린다(오류의 줄 번호는 버리기 전 화면 줄 번호).
  */
 export function answersFromForm(spec: ChecklistSpec, form: ChecklistForm, now: Date = new Date()): AnswersFromFormResult {
   const errors: ChecklistFieldError[] = [];
   const today = todayKst(now);
   const policy = spec.kind === "policy-fund";
-  const hasHeader = spec.header.length > 0;
-  const head = hasHeader ? headerFromForm(spec, form, today, errors) : null;
+  const head = headerFromForm(spec, form, today, errors);
 
   const values: Record<string, ChecklistValue> = {};
   const rows: Record<string, ChecklistRow[]> = {};
@@ -352,11 +389,18 @@ export function answersFromForm(spec: ChecklistSpec, form: ChecklistForm, now: D
     }
     if (q.type === "int") {
       const id = q.cells[0];
+      if (q.unknown && form.values[id] === "unknown") {
+        values[id] = "unknown";
+        continue;
+      }
+      const selectedOpt = (q.options ?? []).find((o) => isOptionSelected(o, form));
+      if (selectedOpt) {
+        values[id] = selectedOpt.set[id] ?? null;
+        continue;
+      }
       const raw = (form.intText[id] ?? "").trim();
       if (raw === "") {
-        const cur = form.values[id];
-        const okOpt = typeof cur === "string" && ((q.options ?? []).some((o) => o.set[id] === cur) || (q.unknown !== undefined && cur === "unknown"));
-        values[id] = okOpt ? cur : null;
+        values[id] = null;
         continue;
       }
       const parsed = parseCountText(raw, q, policy ? "policy-fund" : "cert");
@@ -364,13 +408,9 @@ export function answersFromForm(spec: ChecklistSpec, form: ChecklistForm, now: D
       values[id] = parsed.error === undefined ? parsed.value : null;
     } else if (q.type === "text") {
       const id = q.cells[0];
-      const raw = typeof form.values[id] === "string" ? (form.values[id] as string).replace(/\s+/g, " ").trim() : "";
-      if (raw.length > STAFF_MAX) {
-        errors.push({ field: id, message: `${STAFF_MAX}자 이내로 적어 주세요.` });
-        values[id] = null;
-      } else {
-        values[id] = raw === "" ? null : raw;
-      }
+      const parsed = parseFreeText(typeof form.values[id] === "string" ? form.values[id] : "");
+      if (parsed.error !== undefined) errors.push({ field: id, message: parsed.error });
+      values[id] = parsed.value;
     } else if (q.type === "months") {
       const id = q.cells[0];
       const cur = form.ymText[id] ?? { years: "", months: "" };
@@ -415,20 +455,10 @@ export function answersFromForm(spec: ChecklistSpec, form: ChecklistForm, now: D
 
   if (errors.length > 0) return { ok: false, fieldErrors: errors };
   if (policy) {
-    return {
-      ok: true,
-      answers: {
-        version: spec.version,
-        ...(head?.staff !== undefined ? { staff: head.staff } : {}),
-        ...(head?.contactName !== undefined ? { contactName: head.contactName } : {}),
-        ...(head?.position !== undefined ? { position: head.position } : {}),
-        ...(head?.phone !== undefined ? { phone: head.phone } : {}),
-        values,
-        rows,
-      },
-    };
+    const heads = Object.fromEntries(spec.header.filter((h) => h.id !== "checkedAt").map((h) => [h.id, head[h.id]]));
+    return { ok: true, answers: { version: spec.version, ...heads, values, rows } };
   }
-  const { checkedAt, staff, contactName, position, phone } = head ?? headerFromForm(spec, form, today, errors);
+  const { checkedAt, staff, contactName, position, phone } = head;
   return {
     ok: true,
     answers: {
@@ -467,7 +497,18 @@ export function mergeAnswersIntoForm(spec: ChecklistSpec, form: ChecklistForm, a
   }
   for (const q of rowsQuestions(spec)) {
     const lines = file.rows?.[q.list];
-    if (lines && lines.length > 0) next.rows = { ...next.rows, [q.list]: lines };
+    if (lines && lines.length > 0) {
+      next.rows = { ...next.rows, [q.list]: lines };
+      // v2·v2.2 파일 채우기에서 줄이 추출됐는데 앞 조건 칸이 비어 있거나 "unknown"이면(명시적 "no" 제외) 조건 값으로 맞춘다(v1 계약은 보존).
+      if (q.when && spec.version !== "policy-fund-v1" && answers.version !== "policy-fund-v1" && lines.some((line) => !isBlankFormRow(q, line))) {
+        const cur = next.values[q.when.cell];
+        if (cur === null || cur === "unknown") next.values[q.when.cell] = q.when.value;
+      }
+    }
+  }
+  // 머리 칸도 파일에 적힌 칸만 바꾼다(확인 날짜는 읽지 않는다).
+  for (const h of spec.header) {
+    if (h.id !== "checkedAt" && file[h.id].trim() !== "") next[h.id] = file[h.id];
   }
   return next;
 }
