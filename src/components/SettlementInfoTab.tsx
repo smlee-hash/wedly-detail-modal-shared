@@ -799,6 +799,10 @@ export default function SettlementInfoTab({
     setTiers(next);
     persist(next);
   }, [pendingDeleteTier, tiers, persist]);
+  // 확인창이 떠 있는 동안 고른 차수가 목록에서 없어지면 확인창 기억도 지운다 — 같은 id 가 다시 들어와도 창이 저절로 뜨지 않게.
+  useEffect(() => {
+    if (pendingDeleteTier !== null && pendingTierIndex(tiers, pendingDeleteTier) < 0) setPendingDeleteTier(null);
+  }, [pendingDeleteTier, tiers]);
 
   // 정산 컬럼 편집 — prompt 대신 위들리 디자인 모달
   const [fieldEditModal, setFieldEditModal] = useState<

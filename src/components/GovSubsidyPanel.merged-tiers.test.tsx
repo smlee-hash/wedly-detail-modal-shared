@@ -274,6 +274,15 @@ describe("차수 합치기 — 저장은 원래 줄로 되돌린다", () => {
     expect(savePolicyField.mock.calls[1]).toEqual(["pol-2", "계약정보_차수", JSON.stringify([{ id: T2, 금액: 9 }])]);
   });
 
+  it("차수를 한 번도 저장하지 않은 줄에서 화면이 띄운 빈 1차를 지우면 `[]` 를 저장한다(4회차 리뷰 P2)", async () => {
+    const r = rowsWith({ "pol-1": {} });
+    const { tab } = renderTab(r, "contract");
+    expect(tab.rawValue).toBeNull();
+    const onSave = tab.onSave as (json: string, prev?: string) => void | Promise<void>;
+    await onSave("[]", JSON.stringify([{ id: "tier-1-0" }]));
+    expect(savePolicyField).toHaveBeenCalledWith("pol-1", "계약정보_차수", "[]");
+  });
+
   it("저장에 실패한 뒤 원래 값으로 되돌리면 되돌린 값을 보낸다(화면 기준 — 서버 값을 짐작하지 않는다)", async () => {
     savePolicyField.mockImplementationOnce(async () => {
       throw new Error("서버 오류");

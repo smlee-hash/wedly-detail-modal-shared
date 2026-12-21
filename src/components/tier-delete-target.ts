@@ -3,13 +3,20 @@
 // 앞 차수가 빠졌을 때 사용자가 고르지 않은 다음 차수를 지운다(관문 자동 리뷰 [P1]).
 // 그래서 고를 때의 차수 id 를 함께 기억하고, 목록이 바뀌었으면 지금 목록에서 그 id 로 다시 찾는다.
 // id 가 없는 옛 차수는 목록 길이가 그대로이고 그 자리도 여전히 id 가 없을 때만 그 자리를 지운다.
+// 합친 목록이 id 없는 옛 차수에 붙이는 자리 표시 id(`gm0~noid0`)도 줄 안 위치로 정해져 앞 차수가 빠지면
+// 다른 차수에 옮겨 붙으므로 id 없는 차수와 똑같이 다룬다(4회차 리뷰 P2).
+
+import { parseMergedTierId } from "./gov-merged-tiers";
 
 export type PendingTierDelete = { idx: number; id?: string; count: number };
 
 type TierLike = Readonly<Record<string, unknown>>;
 
-const tierId = (tier: TierLike | undefined): string | undefined =>
-  typeof tier?.id === "string" && tier.id !== "" ? tier.id : undefined;
+const tierId = (tier: TierLike | undefined): string | undefined => {
+  const id = tier?.id;
+  if (typeof id !== "string" || id === "") return undefined;
+  return parseMergedTierId(id)?.originalId === "" ? undefined : id;
+};
 
 /** 확인창을 열 때 — 고른 자리와 그 차수 id, 그때 목록 길이를 기억한다. */
 export function pendingTierDelete(list: ReadonlyArray<TierLike>, idx: number): PendingTierDelete {

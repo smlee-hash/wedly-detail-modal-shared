@@ -47,6 +47,14 @@ describe("pendingTierIndex — 확인창에서 고른 차수를 지금 목록에
     expect(pendingTierIndex([{ id: "t1", 금액: 1 }, { id: "t1", 금액: 2 }], pending)).toBe(-1);
   });
 
+  it("합친 목록의 자리 표시 id(gm0~noid0)는 id 없는 차수처럼 목록 길이가 그대로일 때만 지운다(4회차 리뷰 P2)", () => {
+    const merged = [{ id: "gm0~noid0", 금액: 1 }, { id: "gm0~noid1", 금액: 2 }];
+    const pending = pendingTierDelete(merged, 0);
+    expect(pendingTierIndex(merged, pending)).toBe(0);
+    // 서버에서 첫 차수가 빠져 다시 읽으면 남은 차수가 gm0~noid0 을 받는다 — 그것을 지우지 않는다.
+    expect(pendingTierIndex([{ id: "gm0~noid0", 금액: 2 }], pending)).toBe(-1);
+  });
+
   it("없는 자리·빈 확인창은 -1", () => {
     expect(pendingTierIndex([A], null)).toBe(-1);
     expect(pendingTierIndex([A], pendingTierDelete([A], 5))).toBe(-1);
