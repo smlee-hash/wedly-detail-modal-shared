@@ -10,7 +10,6 @@ import {
   filledFieldCount,
   parseTierArray,
   tierListChanged,
-  keepDroppedTierKeys,
   conditionRowForTier,
 } from "./gov-merged-tiers";
 
@@ -272,28 +271,23 @@ describe("tierListChanged — 손대지 않은 계약 줄은 「그대로」 (�
     expect(tierListChanged(b, [{ id: "t1", 금액: 1 }])).toBe(true);
     expect(tierListChanged(b, [{ id: "t1", 금액: 1, _ovr_금액: 5 }])).toBe(false);
   });
+  it("옛 공용 부품이 떨구는 기록 키(_fsk_·_cf_·_fs_)가 빠진 것은 지운 것이 아니다 — 손대지 않은 줄을 다시 쓰지 않는다(2회차 리뷰)", () => {
+    // 일루아 앱의 공용 부품(0.31.4)은 _fsk_ 를 모르고 _cf_ 는 조건부로만 지켜, 읽을 때 떨군다.
+    const b = [{ id: "t1", 금액: 1, _fsk_수수료: "kept", _cf_수수료: "2026-12-01", _fs_수수료: "2026-12-01" }];
+    expect(tierListChanged(b, [{ id: "t1", label: "1차 정산", 금액: 1 }])).toBe(false);
+  });
+  it("숫자로 읽히지 않는 수동값(_ovr_)은 화면이 원래 떨구므로 빠져도 지운 것이 아니다", () => {
+    expect(tierListChanged([{ id: "t1", 금액: 1, _ovr_금액: "abc" }], [{ id: "t1", 금액: 1 }])).toBe(false);
+    expect(tierListChanged([{ id: "t1", 금액: 1, _ovr_금액: "7" }], [{ id: "t1", 금액: 1 }])).toBe(true);
+  });
+  it("같은 줄에 같은 id 차수가 둘일 때 하나를 지우면 바뀐 것이다", () => {
+    const b = [{ id: "t1", 금액: 100 }, { id: "t1", 금액: 200 }];
+    expect(tierListChanged(b, [{ id: "t1", 금액: 200 }])).toBe(true);
+  });
   it("id 없는 옛 차수는 개수가 같으면 순서대로 짝짓는다", () => {
     const b = [{ 금액: 1 }, { 금액: 2 }];
     expect(tierListChanged(b, [{ 금액: 1 }, { 금액: 2 }])).toBe(false);
     expect(tierListChanged(b, [{ 금액: 1 }, { 금액: 3 }])).toBe(true);
-  });
-});
-
-describe("keepDroppedTierKeys — 고친 줄을 저장해도 화면에 없는 칸 값은 지킨다 (독립 리뷰 P1-1)", () => {
-  it("숨긴 매출 칸·ERP 칸을 되살리고 화면 값은 덮지 않는다", () => {
-    const out = keepDroppedTierKeys(
-      [{ id: "t1", label: "옛 이름", 금액: 1, 매출VAT포함: 1100, ERP칸: "값", _ovr_금액: 5 }],
-      [{ id: "t1", label: "1차 정산", 금액: 2 }],
-    );
-    expect(out).toEqual([{ id: "t1", label: "1차 정산", 금액: 2, 매출VAT포함: 1100, ERP칸: "값" }]);
-  });
-  it("새로 만든 차수는 그대로 둔다", () => {
-    const next = [{ id: "new", 금액: 3 }];
-    expect(keepDroppedTierKeys([{ id: "t1", ERP칸: "값" }], next)).toEqual(next);
-  });
-  it("id 없는 차수는 개수가 다르면 되살리지 않는다 — 엉뚱한 차수 값을 옮겨 붙이지 않게", () => {
-    const out = keepDroppedTierKeys([{ 금액: 1, ERP칸: "가" }, { 금액: 2, ERP칸: "나" }], [{ 금액: 2 }]);
-    expect(out).toEqual([{ 금액: 2 }]);
   });
 });
 

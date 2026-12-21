@@ -193,18 +193,30 @@ describe("차수 합치기 — 저장은 원래 줄로 되돌린다", () => {
     expect(savePolicyField.mock.calls[0][0]).toBe("pol-2");
   });
 
-  it("고친 줄을 저장할 때도 화면에 없는 칸 값(숨긴 매출 칸·ERP 칸)은 지키고 기록 키(_ovr_)는 화면 값을 따른다(P1-1)", async () => {
+  it("옛 공용 부품이 떨구는 기록 키(_fsk_)가 있는 줄도 손대지 않았으면 저장하지 않는다(2회차 리뷰)", async () => {
     const r = rowsWith({
-      "pol-1": { 계약정보_차수: [{ id: T1, 금액: 1, 매출VAT포함: 1100000, ERP칸: "값", _ovr_금액: 5 }] },
+      "pol-1": { 계약정보_차수: [{ id: T1, 금액: 1, _fsk_수수료: "kept", _cf_수수료: "2026-12-01" }] },
+      "pol-2": { 계약정보_차수: [{ id: T2, 금액: 2 }] },
+    });
+    // 일루아 공용 부품(0.31.4)처럼 — _fsk_·_cf_ 를 떨구고 돌려준다.
+    const asOldScreen = (t: Tier): Tier => ({ id: t.id, label: "1차 정산", 금액: t.금액 });
+    const tiers = rawTiers(renderTab(r, "contract").tab).map(asOldScreen);
+    const edited = tiers.map((t) => (String(t.id).startsWith("gm1~") ? { ...t, 금액: 22 } : t));
+    await save(r, edited);
+    expect(savePolicyField).toHaveBeenCalledTimes(1);
+    expect(savePolicyField.mock.calls[0][0]).toBe("pol-2");
+  });
+
+  it("수동값(_ovr_)을 지우면 그 줄은 바뀐 것으로 저장된다", async () => {
+    const r = rowsWith({
+      "pol-1": { 계약정보_차수: [{ id: T1, 금액: 1, _ovr_금액: 5 }] },
       "pol-2": { 계약정보_차수: [{ id: T2, 금액: 2 }] },
     });
     const tiers = rawTiers(renderTab(r, "contract").tab);
-    const edited = tiers.map((t) => (String(t.id).startsWith("gm0~") ? { id: t.id, label: "1차 정산", 금액: 11 } : t));
-    await save(r, edited);
+    const cleared = tiers.map((t) => (String(t.id).startsWith("gm0~") ? { id: t.id, 금액: 1 } : t));
+    await save(r, cleared);
     expect(savePolicyField).toHaveBeenCalledTimes(1);
-    const [id, key, value] = savePolicyField.mock.calls[0];
-    expect([id, key]).toEqual(["pol-1", "계약정보_차수"]);
-    expect(JSON.parse(String(value))).toEqual([{ id: T1, label: "1차 정산", 금액: 11, 매출VAT포함: 1100000, ERP칸: "값" }]);
+    expect(savePolicyField).toHaveBeenCalledWith("pol-1", "계약정보_차수", JSON.stringify([{ id: T1, 금액: 1 }]));
   });
 
   it("바뀐 것이 없으면 아무 줄도 저장하지 않는다", async () => {

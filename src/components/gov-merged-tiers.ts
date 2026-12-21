@@ -232,15 +232,19 @@ export function conditionRowForTier<T, R>(
 }
 
 /**
- * 화면 부품(`parseTiers`)이 접두사로 직접 지키는 기록 키(수동 수정값·계산 기록 등).
- * 화면이 돌려준 값에 이 키가 없으면 **화면이 지운 것**이다 — 되살리지 않는다.
- * (@wedly/ui-shared 의 TIER_OVERRIDE_PREFIX·TIER_MANAGED_PREFIX·TIER_FEE_*_PREFIX 와 같은 값.
- *  그 상수가 없는 옛 판을 무는 앱이 있어 가져오지 않고 적어 둔다.)
+ * 화면이 **일부러 지우는** 기록 키 — 수동 수정값(`_ovr_`)뿐이다(수식값으로 되돌리기 = 키 삭제).
+ * 다른 기록 키(`_cf_`·`_fs_`·`_fsr_`·`_fsb_`·`_fsk_`)는 화면이 지우지 않는다. 다만 앱이 무는
+ * 공용 부품 판에 따라 읽을 때 **떨군다**(일루아 0.31.4 는 `_fsk_` 를 모르고, `_cf_` 는 조건부로만 지킨다).
+ * 그래서 그 키들이 빠진 것을 「지운 것」으로 보면 손대지 않은 줄을 다시 저장해 그 키를 지워 버린다
+ * (2회차 독립 리뷰). `_ovr_` 는 모든 판이 숫자 값을 지킨다(@wedly/ui-shared TIER_OVERRIDE_PREFIX).
  */
-const MANAGED_TIER_PREFIXES = ["_ovr_", "_cf_", "_fs_", "_fsr_", "_fsb_", "_fsk_"];
+const OVERRIDE_PREFIX = "_ovr_";
 
-function isManagedTierKey(k: string): boolean {
-  return MANAGED_TIER_PREFIXES.some((p) => k.startsWith(p));
+/** 화면 부품이 읽을 때 지키는 수동 수정값인가 — `parseTiers` 와 같은 규칙(숫자로 읽히는 값만). */
+function screenKeepsOverride(k: string, v: unknown): boolean {
+  if (!k.startsWith(OVERRIDE_PREFIX)) return false;
+  const num = typeof v === "number" ? v : typeof v === "string" && v !== "" ? Number(v) : NaN;
+  return Number.isFinite(num);
 }
 
 /**
@@ -298,11 +302,12 @@ function pairTiers(
  *
  * 화면 부품은 칸 정의에 없는 키를 떨구고 빈 칸을 null·"" 로 채워 돌려준다. 그래서 저장값과
  * 글자 그대로 비교하면 **손대지 않은 계약 줄도 「바뀜」** 으로 나와 다시 저장되고, 그때 화면에
- * 없는 칸(숨긴 매출 칸·ERP 에서 만든 칸) 값이 빠졌다. 여기서는 화면과 같은 규칙으로 맞춰 본다.
+ * 없는 칸(숨긴 매출 칸·ERP 에서 만든 칸·기록 키) 값이 빠졌다. 여기서는 화면과 같은 규칙으로 맞춰 본다.
  *   - 차수 수가 다르거나 짝이 없는 차수(새로 만든 차수)가 있으면 바뀜.
  *   - 화면 값에 있는 칸은 저장값을 같은 규칙으로 맞춘 뒤 비교한다.
  *   - 차수 이름(label)은 합친 목록 자리로 다시 매겨질 수 있어 비교하지 않는다.
- *   - 화면이 지키는 기록 키(_ovr_ 등)가 저장값엔 있는데 화면 값에 없으면 지운 것 — 바뀜.
+ *   - 화면 값에 없는 키는 떨군 것으로 본다 — 단 화면이 지키는 수동 수정값(_ovr_)이 빠졌으면 지운 것, 바뀜.
+ * 바뀐 줄은 화면 값 그대로 저장한다(알약 시절 「고른 계약 줄」 저장과 같다).
  */
 export function tierListChanged(before: ReadonlyArray<TierObject>, next: ReadonlyArray<TierObject>): boolean {
   if (before.length !== next.length) return true;
@@ -316,31 +321,8 @@ export function tierListChanged(before: ReadonlyArray<TierObject>, next: Readonl
       if (!sameTierValue(v, normalizeLike(v, b[k]))) return true;
     }
     for (const [k, v] of Object.entries(b)) {
-      if (k in n || !isManagedTierKey(k)) continue;
-      if (v !== null && v !== undefined && v !== "") return true;
+      if (!(k in n) && screenKeepsOverride(k, v)) return true;
     }
   }
   return false;
-}
-
-/**
- * 바뀐 줄을 저장할 때 — 화면 부품이 떨군 키를 저장값에서 되살린다 (독립 리뷰 P1-1).
- * 화면에 없는 칸(숨긴 매출 칸·ERP 에서 만든 칸)의 값이 저장 한 번에 사라지지 않게 한다.
- * id·label 과 화면이 지키는 기록 키(_ovr_ 등)는 되살리지 않는다 — 화면 값이 정답이다.
- */
-export function keepDroppedTierKeys(
-  before: ReadonlyArray<TierObject>,
-  next: ReadonlyArray<TierObject>,
-): TierObject[] {
-  const pairs = pairTiers(before, next);
-  return next.map((n, i) => {
-    const b = pairs[i];
-    if (!b) return n;
-    const out: TierObject = { ...n };
-    for (const [k, v] of Object.entries(b)) {
-      if (k === "id" || k === "label" || isManagedTierKey(k) || k in out) continue;
-      out[k] = v;
-    }
-    return out;
-  });
 }
