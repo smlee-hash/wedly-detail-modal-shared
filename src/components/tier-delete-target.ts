@@ -6,7 +6,7 @@
 
 export type PendingTierDelete = { idx: number; id?: string; count: number };
 
-type TierLike = { id?: unknown };
+type TierLike = Readonly<Record<string, unknown>>;
 
 const tierId = (tier: TierLike | undefined): string | undefined =>
   typeof tier?.id === "string" && tier.id !== "" ? tier.id : undefined;
