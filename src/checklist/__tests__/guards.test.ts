@@ -228,7 +228,7 @@ describe("parseChecklistAnswers", () => {
     const parsed = parseChecklistAnswers({
       version: "policy-fund-v1",
       values: { "credit.score": { a: 1 }, "loan.has": "가".repeat(41), "arrears.localTax": "yes" },
-      rows: { loans: [{ borrowed: 5, place: ["x"], left: Number.NaN }, "줄 아님"], bad: "목록 아님" },
+      rows: { loans: [{ borrowed: 5, place: [1], badObj: { x: 1 }, left: Number.NaN }, "줄 아님"], bad: "목록 아님" },
     });
     expect(parsed).toEqual({
       version: "policy-fund-v1",

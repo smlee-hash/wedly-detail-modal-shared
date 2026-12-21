@@ -22,15 +22,23 @@ export type ChecklistOption = {
   alone?: boolean;
 };
 
-/** 여러 줄 질문(rows) 한 줄 안의 칸. */
+/** 여러 줄 질문(rows) 한 줄 안의 선택지(v2.2: alone 지원). */
+export type ChecklistRowFieldOption = {
+  label: string;
+  value: string;
+  alone?: boolean;
+};
+
+/** 여러 줄 질문(rows) 한 줄 안의 칸 — v2.2 에서 one·many·month·int(선택지 병행)·text 모두 지원. */
 export type ChecklistRowField = {
   id: string;
   say: string;
-  type: "one" | "month" | "int" | "text";
-  options?: { label: string; value: string }[];
+  type: "one" | "many" | "month" | "int" | "text";
+  options?: ChecklistRowFieldOption[];
   after?: string;
   min?: number;
   max?: number;
+  maxLength?: number;
   /** text 칸만 — 빈칸에 흐리게 보이는 예 글. */
   hint?: string;
 };
@@ -102,8 +110,11 @@ export type ChecklistSpec = {
 /** tri·factory·choice 는 선택지 값, check 는 "yes" 또는 null, int 는 정수(정책자금은 "unknown" 도), months 는 총 개월 수, text 는 글자. */
 export type ChecklistValue = string | number | null;
 
+/** 여러 줄 한 칸의 값 — text·one·month 는 글자, int 는 정수 또는 특수선택 글자("same"|"unknown"), many 는 글자 배열. */
+export type ChecklistRowValue = string | number | string[] | null;
+
 /** 저장되는 한 줄 — 칸 id → 값. 월은 "YYYY" 또는 "YYYY-MM". */
-export type ChecklistRow = Record<string, string | number | null>;
+export type ChecklistRow = Record<string, ChecklistRowValue>;
 
 export type ChecklistAnswers = {
   version: string;

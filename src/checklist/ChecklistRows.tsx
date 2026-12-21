@@ -14,7 +14,9 @@ import {
   removeRow,
   rowErrorKey,
   setRowText,
+  splitManyValues,
   splitMonth,
+  toggleRowMany,
   type FormRow,
   type RowsQuestion,
 } from "./rows";
@@ -90,7 +92,8 @@ export function IntInput({ styles, digitsOnly, value, max, disabled, bad, errId,
       aria-describedby={bad ? errId : undefined}
       onChange={(e) => {
         const next = digitsOnly ? onlyDigits(e.target.value) : e.target.value;
-        if (!digitsOnly || next.length <= maxDigits) onText(next);
+        if (digitsOnly && (next === value || next.length > maxDigits)) return;
+        onText(next);
       }}
       className={`${styles.input} ${bad ? styles.inputBad : styles.inputOk} ${width} text-right`}
     />
@@ -113,6 +116,31 @@ function RowOne({ q, index, field, line, ctx }: CellProps) {
             aria-pressed={on}
             disabled={busy}
             onClick={() => edit(keys, (f) => pickRowOption(f, q, index, field.id, opt.value), "pick")}
+            className={on ? styles.chipOn : styles.chipOff}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function RowMany({ q, index, field, line, ctx }: CellProps) {
+  const { busy, styles, edit } = ctx;
+  const keys = [rowErrorKey(q, index, field.id), q.list];
+  const selected = new Set(splitManyValues(line[field.id] ?? ""));
+  return (
+    <div className={styles.chips}>
+      {(field.options ?? []).map((opt) => {
+        const on = selected.has(opt.value);
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            aria-pressed={on}
+            disabled={busy}
+            onClick={() => edit(keys, (f) => toggleRowMany(f, q, index, field.id, opt.value), "pick")}
             className={on ? styles.chipOn : styles.chipOff}
           >
             {opt.label}
@@ -176,7 +204,7 @@ function RowText({ q, index, field, line, ctx, bad, errId }: CellProps & { bad: 
     <input
       type="text"
       autoComplete="off"
-      maxLength={FREE_TEXT_MAX}
+      maxLength={field.maxLength ?? FREE_TEXT_MAX}
       value={line[field.id] ?? ""}
       placeholder={field.hint}
       aria-label={`${label} ${field.say}`}
@@ -195,12 +223,16 @@ function RowText({ q, index, field, line, ctx, bad, errId }: CellProps & { bad: 
 function RowInt({ q, index, field, line, ctx, bad, errId }: CellProps & { bad: boolean; errId: string }) {
   const { busy, styles, digitsOnly, edit } = ctx;
   const keys = [rowErrorKey(q, index, field.id), q.list];
-  return (
+  const opts = field.options ?? [];
+  const raw = line[field.id] ?? "";
+  const matchedOpt = opts.find((o) => o.value === raw);
+  const inputVal = matchedOpt ? "" : raw;
+  const number = (
     <span className={styles.unit}>
       <IntInput
         styles={styles}
         digitsOnly={digitsOnly}
-        value={line[field.id] ?? ""}
+        value={inputVal}
         max={field.max}
         disabled={busy}
         bad={bad}
@@ -210,11 +242,35 @@ function RowInt({ q, index, field, line, ctx, bad, errId }: CellProps & { bad: b
       {field.after && <span>{field.after}</span>}
     </span>
   );
+  if (opts.length === 0) return number;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {number}
+      <div className={styles.chips}>
+        {opts.map((opt) => {
+          const on = raw === opt.value;
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              aria-pressed={on}
+              disabled={busy}
+              onClick={() => edit(keys, (f) => pickRowOption(f, q, index, field.id, opt.value), "pick")}
+              className={on ? styles.chipOn : styles.chipOff}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 function RowControl(props: CellProps & { bad: boolean; errId: string }): ReactNode {
   const type = props.field.type;
   if (type === "one") return <RowOne {...props} />;
+  if (type === "many") return <RowMany {...props} />;
   if (type === "month") return <RowMonth {...props} />;
   if (type === "text") return <RowText {...props} />;
   return <RowInt {...props} />;
@@ -242,11 +298,15 @@ export function ChecklistRows({ q, ctx }: { q: RowsQuestion; ctx: QuestionCtx })
   const lastRow = useRef<HTMLElement | null>(null);
   const justAdded = useRef(false);
 
-  // 더한 줄이 창 아래에 가려지지 않게 — jsdom 에는 scrollIntoView 가 없다.
+  // 더한 줄이 창 아래에 가려지지 않게 스크롤하고 첫 입력 칸에 바로 초점을 맞춘다(NO.1051 6건 초과 즉시 입력).
   useEffect(() => {
     if (!justAdded.current) return;
     justAdded.current = false;
-    lastRow.current?.scrollIntoView?.({ block: "nearest" });
+    const el = lastRow.current;
+    if (!el) return;
+    el.scrollIntoView?.({ block: "nearest" });
+    const firstField = el.querySelector<HTMLElement>("div[role='group'] input, div[role='group'] button");
+    firstField?.focus?.();
   }, [lines.length]);
 
   const canAdd = lines.length < (q.maxRows ?? Infinity);

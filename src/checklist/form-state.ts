@@ -4,7 +4,7 @@
 // 오류를 칸에 붙이는 글은 field-errors.ts 에 있다.
 import { alignLeads, optionOn, positiveCells } from "./follow";
 import { isRecord } from "./guards";
-import { blankFormRows, buildFormRows, cleanFormRows, formRowsFromAnswers, isQuestionShown, isRowsQuestion, parseCountText, parseFreeText, rowsQuestions, storedRowsFromForm, type FormRow } from "./rows";
+import { blankFormRows, buildFormRows, cleanFormRows, formRowsFromAnswers, isBlankFormRow, isQuestionShown, isRowsQuestion, parseCountText, parseFreeText, rowsQuestions, storedRowsFromForm, type FormRow } from "./rows";
 import { todayKst } from "./summary";
 import type { ChecklistAnswers, ChecklistCell, ChecklistFieldError, ChecklistOption, ChecklistOptionValue, ChecklistQuestion } from "./types";
 import type { ChecklistRow, ChecklistSaved, ChecklistShared, ChecklistSpec, ChecklistValue } from "./types";
@@ -89,7 +89,12 @@ export function formFromAnswers(spec: ChecklistSpec, answers: ChecklistAnswers |
 
   for (const c of spec.cells) {
     const raw = srcValues[c.id];
-    values[c.id] = raw === undefined ? null : allowedValue(c, raw, allowed);
+    // 구 policy-fund-v2 호환: 과거 credit.overdue="yes" 저장본은 v2.2 "current" 로 매핑한다.
+    const mapped =
+      c.id === "credit.overdue" && raw === "yes" && !allowed.get(c.id)?.has("yes") && allowed.get(c.id)?.has("current")
+        ? "current"
+        : raw;
+    values[c.id] = mapped === undefined ? null : allowedValue(c, mapped, allowed);
   }
 
   // v1 저장본 호환: 체납 두 칸이 부분 입력(예 아님·둘 다 아니오 아님·하나라도 채움)이면 모름으로 맞춘다
@@ -106,8 +111,20 @@ export function formFromAnswers(spec: ChecklistSpec, answers: ChecklistAnswers |
     if (q.type === "int") {
       const id = q.cells[0];
       const v = values[id];
-      intText[id] = typeof v === "number" && Number.isInteger(v) ? String(v) : "";
-      values[id] = typeof v === "number" && Number.isInteger(v) ? v : q.unknown && v === "unknown" ? "unknown" : null;
+      const optValues = new Set((q.options ?? []).map((o) => o.set[id]).filter((x): x is ChecklistOptionValue => x !== undefined));
+      if (typeof v === "number" && Number.isInteger(v)) {
+        intText[id] = String(v);
+        values[id] = v;
+      } else if (q.unknown && v === "unknown") {
+        intText[id] = "";
+        values[id] = "unknown";
+      } else if (v !== null && v !== undefined && optValues.has(v)) {
+        intText[id] = "";
+        values[id] = v;
+      } else {
+        intText[id] = "";
+        values[id] = null;
+      }
     } else if (q.type === "text") {
       const id = q.cells[0];
       values[id] = typeof values[id] === "string" ? values[id] : null;
@@ -128,6 +145,19 @@ export function formFromAnswers(spec: ChecklistSpec, answers: ChecklistAnswers |
 
   // 아직 답이 없으면 빈 줄을 미리 펼친다. 저장한 답에 줄이 없으면 「추가」 단추만 둔다(승인 시안과 같다).
   const rows = buildFormRows(spec, (q) => (answers ? formRowsFromAnswers(q, answers.rows?.[q.list]) : blankFormRows(q)));
+  // 구 v2 저장본·v2.2 호환(NO.1051): 구 v2에서는 loans 에 when 이 없어 loan.has=null 인 정상 저장본이 존재한다.
+  // v1 계약(follow-lead.test.ts)은 보존하되 v2·v2.2 에서 실제 대출 줄이 있고 앞 조건이 비어 있거나 "unknown"이면(명시적 "no" 제외)
+  // 앞 질문을 조건 값("yes")으로 맞춰 숨김·저장 시 삭제를 막는다.
+  if (answers && rows && spec.version !== "policy-fund-v1" && answers.version !== "policy-fund-v1") {
+    for (const q of rowsQuestions(spec)) {
+      if (!q.when) continue;
+      const lines = rows[q.list] ?? [];
+      const cur = values[q.when.cell];
+      if ((cur === null || cur === "unknown") && lines.some((line) => !isBlankFormRow(q, line))) {
+        values[q.when.cell] = q.when.value;
+      }
+    }
+  }
   const hasDateHeader = spec.header.some((h) => h.id === "checkedAt");
   return {
     checkedAt: hasDateHeader ? (answers ? (typeof answers.checkedAt === "string" ? answers.checkedAt : "") : todayKst(now)) : "",
@@ -240,10 +270,23 @@ export function toggleMany(form: ChecklistForm, q: ChecklistQuestion, opt: Check
   return { ...form, values: next };
 }
 
-/** int 질문 입력 글자 바꾸기(검사는 저장·PDF 때). 숫자를 적으면 「모름」이 꺼진다. */
+/** int 질문 입력 글자 바꾸기(검사는 저장·PDF 때). 숫자를 적으면 「모름」이나 구간 선택지가 꺼진다. */
 export function setIntText(form: ChecklistForm, cellId: string, text: string): ChecklistForm {
-  const values = form.values[cellId] === "unknown" ? { ...form.values, [cellId]: null } : form.values;
+  const cur = form.values[cellId];
+  const values = typeof cur === "string" ? { ...form.values, [cellId]: null } : form.values;
   return { ...form, values, intText: { ...form.intText, [cellId]: text } };
+}
+
+/** int 질문의 구간·모름 선택지 고르기(v2.2 신용점수 4구간 등) — 켜면 숫자 글을 비우고 선택 값을 담고, 다시 누르면 비운다. */
+export function pickIntOption(form: ChecklistForm, q: ChecklistQuestion, opt: ChecklistOption): ChecklistForm {
+  const id = q.cells[0];
+  if (id === undefined) return form;
+  if (isOptionSelected(opt, form)) {
+    return { ...form, values: { ...form.values, [id]: null } };
+  }
+  const nextValues = { ...form.values };
+  for (const [k, v] of Object.entries(opt.set)) nextValues[k] = v;
+  return { ...form, values: nextValues, intText: { ...form.intText, [id]: "" } };
 }
 
 /** int 질문의 「모름」 체크(정책자금) — 켜면 숫자 글을 비우고 "unknown", 끄면 빈 값. */
@@ -349,6 +392,11 @@ export function answersFromForm(spec: ChecklistSpec, form: ChecklistForm, now: D
         values[id] = "unknown";
         continue;
       }
+      const selectedOpt = (q.options ?? []).find((o) => isOptionSelected(o, form));
+      if (selectedOpt) {
+        values[id] = selectedOpt.set[id] ?? null;
+        continue;
+      }
       const raw = (form.intText[id] ?? "").trim();
       if (raw === "") {
         values[id] = null;
@@ -448,7 +496,14 @@ export function mergeAnswersIntoForm(spec: ChecklistSpec, form: ChecklistForm, a
   }
   for (const q of rowsQuestions(spec)) {
     const lines = file.rows?.[q.list];
-    if (lines && lines.length > 0) next.rows = { ...next.rows, [q.list]: lines };
+    if (lines && lines.length > 0) {
+      next.rows = { ...next.rows, [q.list]: lines };
+      // v2·v2.2 파일 채우기에서 줄이 추출됐는데 앞 조건 칸이 비어 있거나 "unknown"이면(명시적 "no" 제외) 조건 값으로 맞춘다(v1 계약은 보존).
+      if (q.when && spec.version !== "policy-fund-v1" && answers.version !== "policy-fund-v1" && lines.some((line) => !isBlankFormRow(q, line))) {
+        const cur = next.values[q.when.cell];
+        if (cur === null || cur === "unknown") next.values[q.when.cell] = q.when.value;
+      }
+    }
   }
   // 머리 칸도 파일에 적힌 칸만 바꾼다(확인 날짜는 읽지 않는다).
   for (const h of spec.header) {

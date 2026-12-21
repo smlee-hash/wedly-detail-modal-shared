@@ -9,6 +9,7 @@ import { ChecklistRows, FieldError, IntInput, type QuestionCtx } from "./Checkli
 import { afterAnswer } from "./follow";
 import {
   isOptionSelected,
+  pickIntOption,
   pickOne,
   questionError,
   setIntText,
@@ -85,11 +86,14 @@ function ManyChecks({ q, ctx, keys }: { q: ChecklistQuestion; ctx: QuestionCtx; 
   );
 }
 
-/** 숫자 칸 — 정책자금 질문에 unknown 글(「모름」)이 있으면 옆에 그 체크 칸을 두고, 켜면 숫자 칸을 비우고 잠근다(승인 시안 2판). */
+/** 숫자 칸 — 정책자금 질문에 구간 선택지(options)나 unknown 체크 칸이 있으면 함께 그리고, 선택하면 숫자 칸을 비운다. */
 function IntBody({ q, ctx, keys, errId, bad }: { q: ChecklistQuestion; ctx: QuestionCtx; keys: readonly string[]; errId: string; bad: boolean }) {
   const { form, busy, styles, digitsOnly, edit } = ctx;
   const cellId = q.cells[0];
+  const opts = q.options ?? [];
   const unknown = !!q.unknown && form.values[cellId] === "unknown";
+  const hasUnknownOpt = opts.some((o) => Object.values(o.set).includes("unknown"));
+  const showUnknownCheck = !!q.unknown && !hasUnknownOpt;
   const number = (
     <span className={styles.unit}>
       {q.before && <span>{q.before}</span>}
@@ -98,7 +102,7 @@ function IntBody({ q, ctx, keys, errId, bad }: { q: ChecklistQuestion; ctx: Ques
         digitsOnly={digitsOnly}
         value={unknown ? "" : (form.intText[cellId] ?? "")}
         max={q.max}
-        disabled={busy || unknown}
+        disabled={busy || (showUnknownCheck && unknown)}
         bad={bad}
         errId={errId}
         ariaLabel={digitsOnly ? q.say : undefined}
@@ -107,14 +111,44 @@ function IntBody({ q, ctx, keys, errId, bad }: { q: ChecklistQuestion; ctx: Ques
       {q.after && <span>{q.after}</span>}
     </span>
   );
-  if (!q.unknown) return number;
+  if (opts.length === 0 && !showUnknownCheck) return number;
+  if (opts.length === 0) {
+    return (
+      <div className={styles.intLine}>
+        {number}
+        <label className={styles.checkInline}>
+          <input type="checkbox" checked={unknown} disabled={busy} onChange={() => edit(keys, (f) => toggleIntUnknown(f, q))} className={styles.checkBox} />
+          <span>{q.unknown}</span>
+        </label>
+      </div>
+    );
+  }
   return (
-    <div className={styles.intLine}>
+    <div className="flex flex-wrap items-center gap-2.5">
       {number}
-      <label className={styles.checkInline}>
-        <input type="checkbox" checked={unknown} disabled={busy} onChange={() => edit(keys, (f) => toggleIntUnknown(f, q))} className={styles.checkBox} />
-        <span>{q.unknown}</span>
-      </label>
+      <div className={styles.chips}>
+        {opts.map((opt) => {
+          const on = isOptionSelected(opt, form);
+          return (
+            <button
+              key={opt.label}
+              type="button"
+              aria-pressed={on}
+              disabled={busy}
+              onClick={() => edit(keys, (f) => pickIntOption(f, q, opt), "pick")}
+              className={on ? styles.chipOn : styles.chipOff}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+      {showUnknownCheck && (
+        <label className={styles.checkInline}>
+          <input type="checkbox" checked={unknown} disabled={busy} onChange={() => edit(keys, (f) => toggleIntUnknown(f, q))} className={styles.checkBox} />
+          <span>{q.unknown}</span>
+        </label>
+      )}
     </div>
   );
 }
@@ -260,8 +294,8 @@ export function ChecklistQuestionBlock({ q, ctx, followUps = [] }: { q: Checklis
   const errId = `${ctx.uid}-${q.id}-err`;
   const errText = questionError(q, ctx.byField);
   const { styles } = ctx;
-  // 한 칸짜리 답(예·아니오, 숫자)은 큰 창에서 질문 글 오른쪽 한 줄에 놓는다. 오류는 그 답 칸 바로 아래, 이어지는 질문은 줄 아래에 들여 쓴다.
-  const inline = styles.inline && (q.type === "one" || q.type === "int") && q.cells.length === 1;
+  // 한 칸짜리 답(예·아니오, 단순 숫자)은 큰 창에서 질문 글 오른쪽 한 줄에 놓는다. 구간 칩이 붙은 숫자 질문(v2.2 신용점수)은 아래 줄에 펼친다.
+  const inline = styles.inline && (q.type === "one" || (q.type === "int" && !(q.options && q.options.length > 0))) && q.cells.length === 1;
   const title = (
     <div className={inline ? `${styles.qTitle} ${styles.qLineTitle}` : styles.qTitle}>
       <span className={styles.qNo}>{q.no}</span>

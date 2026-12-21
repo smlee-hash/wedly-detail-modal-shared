@@ -10,6 +10,8 @@ import type {
   ChecklistRange,
   ChecklistRow,
   ChecklistRowField,
+  ChecklistRowFieldOption,
+  ChecklistRowValue,
   ChecklistSaved,
   ChecklistShared,
   ChecklistSpec,
@@ -88,15 +90,30 @@ function isCell(v: unknown, rules: KindRules): v is ChecklistCell {
   return isRecord(v) && isText(v.id) && typeof v.name === "string" && typeof v.kind === "string" && rules.cellKinds.includes(v.kind);
 }
 
+function isRowFieldOption(v: unknown): v is ChecklistRowFieldOption {
+  return (
+    isRecord(v) &&
+    isText(v.label) &&
+    isShortText(v.value) &&
+    (v.alone === undefined || typeof v.alone === "boolean")
+  );
+}
+
 function isRowField(v: unknown): v is ChecklistRowField {
   if (!isRecord(v) || !isText(v.id) || !isText(v.say)) return false;
   if (v.after !== undefined && typeof v.after !== "string") return false;
   // 흐린 예 글은 글 칸에만 있다.
   if (v.hint !== undefined && !(v.type === "text" && typeof v.hint === "string")) return false;
+  if (v.maxLength !== undefined && !(v.type === "text" && typeof v.maxLength === "number" && Number.isInteger(v.maxLength) && v.maxLength >= 1 && v.maxLength <= TEXT_MAX)) {
+    return false;
+  }
   if (v.type === "month" || v.type === "text") return true;
-  if (v.type === "int") return isOptionalInt(v.min) && isOptionalInt(v.max) && v.unknown === undefined;
-  if (v.type !== "one") return false;
-  return Array.isArray(v.options) && v.options.length > 0 && v.options.every((o) => isRecord(o) && isText(o.label) && isShortText(o.value));
+  if (v.type === "int") {
+    if (!isOptionalInt(v.min) || !isOptionalInt(v.max) || v.unknown !== undefined) return false;
+    return v.options === undefined || (Array.isArray(v.options) && v.options.length > 0 && v.options.every(isRowFieldOption));
+  }
+  if (v.type !== "one" && v.type !== "many") return false;
+  return Array.isArray(v.options) && v.options.length > 0 && v.options.every(isRowFieldOption);
 }
 
 /** 여러 줄 질문(rows)만의 칸 — 줄 이름·단추 글·최대 줄 수·줄 안의 칸. */
@@ -135,8 +152,11 @@ function isQuestion(v: unknown, cellIds: ReadonlySet<string>, rules: KindRules):
     if (v.type === "one" && !rules.policy && v.options.some((o: ChecklistOption) => Object.keys(o.set).length > 1)) return false;
   } else if (v.type === "int") {
     if (!isOptionalInt(v.min) || !isOptionalInt(v.max)) return false;
-    // 「모름」 체크 칸은 정책자금 숫자 질문에만 있다.
+    // 「모름」 체크 칸과 구간 선택지(v2.2 신용점수 4구간)는 정책자금 숫자 질문에만 있다.
     if (v.unknown !== undefined && !(rules.policy && isShortText(v.unknown))) return false;
+    if (v.options !== undefined && !(rules.policy && Array.isArray(v.options) && v.options.length > 0 && v.options.every((o) => isOption(o, cellIds, rules)))) {
+      return false;
+    }
   } else if (v.type === "text") {
     if (v.cells.length !== 1) return false;
   } else if (v.type === "months") {
@@ -206,10 +226,23 @@ function isPolicyValue(v: unknown): v is ChecklistValue {
   return v === null || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.length <= TEXT_MAX);
 }
 
-function cleanValues(src: Record<string, unknown>, isValue: (v: unknown) => v is ChecklistValue): ChecklistRow {
-  const out: ChecklistRow = {};
+/** 정책자금 여러 줄 한 칸의 값 — 일반 정책자금 값 또는 짧은 글자 배열(v2.2 대출 성격 등 many 칸). */
+function isPolicyRowValue(v: unknown): v is ChecklistRowValue {
+  return isPolicyValue(v) || (Array.isArray(v) && v.every((item) => isShortText(item)));
+}
+
+function cleanValues(src: Record<string, unknown>, isValue: (v: unknown) => v is ChecklistValue): Record<string, ChecklistValue> {
+  const out: Record<string, ChecklistValue> = {};
   for (const [id, value] of Object.entries(src)) {
     if (isValue(value)) out[id] = value;
+  }
+  return out;
+}
+
+function cleanRowValues(src: Record<string, unknown>): ChecklistRow {
+  const out: ChecklistRow = {};
+  for (const [id, value] of Object.entries(src)) {
+    if (isPolicyRowValue(value)) out[id] = value;
   }
   return out;
 }
@@ -218,7 +251,7 @@ function cleanValues(src: Record<string, unknown>, isValue: (v: unknown) => v is
 function cleanRows(src: Record<string, unknown>): Record<string, ChecklistRow[]> {
   const out: Record<string, ChecklistRow[]> = {};
   for (const [list, lines] of Object.entries(src)) {
-    if (Array.isArray(lines)) out[list] = lines.filter(isRecord).map((line) => cleanValues(line, isPolicyValue));
+    if (Array.isArray(lines)) out[list] = lines.filter(isRecord).map((line) => cleanRowValues(line));
   }
   return out;
 }

@@ -9,6 +9,7 @@ import type {
   ChecklistQuestion,
   ChecklistRow,
   ChecklistRowField,
+  ChecklistRowValue,
   ChecklistSpec,
   ChecklistValue,
 } from "./types";
@@ -19,6 +20,8 @@ export type FormRow = Record<string, string>;
 export type RowsQuestion = ChecklistQuestion & { list: string; fields: ChecklistRowField[] };
 /** 글자 하나를 저장 값으로 바꾼 결과 — 틀렸으면 error 에 쉬운 글이 있다. */
 export type ParsedText = { value: ChecklistValue; error?: string };
+/** 여러 줄 한 칸의 글자를 저장 값으로 바꾼 결과(many 배열 포함). */
+type ParsedRowField = { value: ChecklistRowValue; error?: string };
 
 const MSG_MONTH = "년은 네 자리, 월은 1~12로 적어 주세요.";
 const MSG_NUMBER = "숫자로 적어 주세요.";
@@ -125,9 +128,41 @@ export function setRowText(form: ChecklistForm, q: ChecklistQuestion, i: number,
   return editRow(form, q, i, fieldId, () => text);
 }
 
-/** 선택지 고르기 — 같은 값을 다시 누르면 비운다. */
+/** 여러 줄 many 칸의 쉼표 구분 글자를 값 배열로 나눈다. */
+export function splitManyValues(text: string): string[] {
+  return text
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
+/** 선택지 고르기 — one 칸·int 특수선택 칸(거의 그대로·모름) 모두 같은 값을 다시 누르면 비운다. */
 export function pickRowOption(form: ChecklistForm, q: ChecklistQuestion, i: number, fieldId: string, value: string): ChecklistForm {
-  return editRow(form, q, i, fieldId, (cur, field) => (field.type !== "one" ? cur : cur === value ? "" : value));
+  return editRow(form, q, i, fieldId, (cur, field) => {
+    if (field.type === "one") return cur === value ? "" : value;
+    if (field.type === "int" && (field.options ?? []).some((o) => o.value === value)) {
+      return cur === value ? "" : value;
+    }
+    return cur;
+  });
+}
+
+/** 여러 줄 many 칸 토글 — alone 선택지(모름 등)와 일반 선택지를 상호 배타로 유지한다. */
+export function toggleRowMany(form: ChecklistForm, q: ChecklistQuestion, i: number, fieldId: string, value: string): ChecklistForm {
+  return editRow(form, q, i, fieldId, (cur, field) => {
+    if (field.type !== "many") return cur;
+    const opts = field.options ?? [];
+    const target = opts.find((o) => o.value === value);
+    if (!target) return cur;
+    const allowed = new Set(opts.map((o) => o.value));
+    const current = splitManyValues(cur).filter((v) => allowed.has(v));
+    if (current.includes(value)) {
+      return current.filter((v) => v !== value).join(",");
+    }
+    if (target.alone) return value;
+    const aloneSet = new Set(opts.filter((o) => o.alone).map((o) => o.value));
+    return [...current.filter((v) => !aloneSet.has(v)), value].join(",");
+  });
 }
 
 /** "2023-05" → 년 "2023"·월 "05". 적다 만 글자도 그대로 나눈다. */
@@ -187,11 +222,51 @@ export function screenRowErrors(
 
 // ---- 답 ↔ 폼 줄 변환 ------------------------------------------------------------
 
+/** 구 v2 월 표기("2023년 5월", "23년 5월", "23.05", "202305" 등)를 "YYYY-MM" 또는 "YYYY"로 정규화한다. */
+function normalizeLegacyMonth(raw: string): string {
+  const s = raw.trim();
+  if (/^(?:19|20)\d\d(?:-\d{1,2})?$/.test(s)) return s;
+  const compact = /^((?:19|20)\d\d)(\d{2})$/.exec(s);
+  if (compact) {
+    const mo = Number(compact[2]);
+    if (mo >= 1 && mo <= 12) return `${compact[1]}-${compact[2]}`;
+  }
+  const m4 = /^((?:19|20)\d\d)\s*(?:년|[./-])\s*(\d{1,2})(?!\d)\s*월?$/.exec(s);
+  if (m4) {
+    const mo = Number(m4[2]);
+    if (mo >= 1 && mo <= 12) return `${m4[1]}-${String(mo).padStart(2, "0")}`;
+  }
+  const m2 = /^(\d{2})\s*(?:년|[./-])\s*(\d{1,2})(?!\d)\s*월?$/.exec(s);
+  if (m2) {
+    const mo = Number(m2[2]);
+    if (mo >= 1 && mo <= 12) return `20${m2[1]}-${String(mo).padStart(2, "0")}`;
+  }
+  const y = /^((?:19|20)\d\d)\s*년?$/.exec(s);
+  return y ? y[1] : s;
+}
+
 function textOfStored(f: ChecklistRowField, v: unknown): string {
   if (f.type === "text") return typeof v === "string" ? v : "";
-  if (f.type === "one") return typeof v === "string" && (f.options ?? []).some((o) => o.value === v) ? v : "";
-  if (f.type === "int") return typeof v === "number" && Number.isInteger(v) ? String(v) : "";
-  return typeof v === "string" ? v : "";
+  if (f.type === "one") {
+    if (typeof v !== "string") return "";
+    const opts = f.options ?? [];
+    if (opts.some((o) => o.value === v)) return v;
+    // 구 v2 저장본 호환: 한글 라벨(예: "대표님" → "owner", "회사" → "company")로 저장된 값도 복원한다.
+    const byLabel = opts.find((o) => o.label === v);
+    return byLabel ? byLabel.value : "";
+  }
+  if (f.type === "many") {
+    const allowed = new Set((f.options ?? []).map((o) => o.value));
+    if (Array.isArray(v)) return v.filter((x): x is string => typeof x === "string" && allowed.has(x)).join(",");
+    if (typeof v === "string") return splitManyValues(v).filter((x) => allowed.has(x)).join(",");
+    return "";
+  }
+  if (f.type === "int") {
+    if (typeof v === "number" && Number.isInteger(v)) return String(v);
+    if (typeof v === "string" && (f.options ?? []).some((o) => o.value === v)) return v;
+    return "";
+  }
+  return typeof v === "string" ? normalizeLegacyMonth(v) : "";
 }
 
 /** 저장된 줄 하나 → 폼 글자. 정본에 있는 칸만 읽고, 선택지에 없는 값은 빈칸이다. */
@@ -271,12 +346,35 @@ export function parseFreeText(raw: string): ParsedText {
   return Array.from(text).length > FREE_TEXT_MAX ? { value: null, error: MSG_TEXT_LONG } : { value: text };
 }
 
-function parseField(f: ChecklistRowField, raw: string): ParsedText {
-  if (f.type === "text") return parseFreeText(raw);
+function parseField(f: ChecklistRowField, raw: string): ParsedRowField {
+  if (f.type === "text") {
+    const parsed = parseFreeText(raw);
+    if (parsed.error === undefined && typeof parsed.value === "string" && f.maxLength !== undefined && Array.from(parsed.value).length > f.maxLength) {
+      return { value: null, error: `${f.maxLength}자까지만 적어 주세요.` };
+    }
+    return parsed;
+  }
   const text = raw.replace(/\s+/g, " ").trim();
   if (text === "") return { value: null };
   if (f.type === "one") return { value: (f.options ?? []).some((o) => o.value === text) ? text : null };
-  if (f.type === "int") return parseCountText(text, f, "policy-fund");
+  if (f.type === "many") {
+    const opts = f.options ?? [];
+    const allowed = new Set(opts.map((o) => o.value));
+    const unique: string[] = [];
+    for (const v of splitManyValues(text)) {
+      if (allowed.has(v) && !unique.includes(v)) unique.push(v);
+    }
+    const aloneSet = new Set(opts.filter((o) => o.alone).map((o) => o.value));
+    const aloneCount = unique.filter((v) => aloneSet.has(v)).length;
+    if ((aloneCount > 0 && unique.length > aloneCount) || aloneCount > 1) {
+      return { value: null, error: "서로 함께 고를 수 없는 답이 선택돼 있습니다." };
+    }
+    return { value: unique.length > 0 ? unique : null };
+  }
+  if (f.type === "int") {
+    if ((f.options ?? []).some((o) => o.value === text)) return { value: text };
+    return parseCountText(cleanCountText(text), f, "policy-fund");
+  }
   return parseMonth(text);
 }
 

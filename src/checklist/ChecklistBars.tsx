@@ -13,16 +13,16 @@ export type ChecklistBarEntry = { kind: ChecklistKind; client: ChecklistClient }
 /** 바 글의 줄바꿈 — 승인 시안 body{word-break:keep-all;overflow-wrap:anywhere}. 낱말 가운데서 끊지 않고, 끊을 곳이 없는 긴 글만 아무 데서나 끊는다. */
 const KEEP_WORDS = "break-keep [overflow-wrap:anywhere]";
 
-type BarsProps = { row: Record<string, unknown>; entries: readonly ChecklistBarEntry[] };
+type BarsProps = { row: Record<string, unknown>; entries: readonly ChecklistBarEntry[]; onSaved?: (kind: ChecklistKind) => void };
 
 /** 업체마다 새로 그린다 — 업체가 바뀌면 열린 창·적던 답·늦게 온 응답이 다음 업체에 남지 않는다. */
-export function ChecklistBars({ row, entries }: BarsProps) {
+export function ChecklistBars({ row, entries, onSaved }: BarsProps) {
   if (entries.length === 0) return null;
   const company = [String(row._id ?? ""), ...entries.map((entry) => entry.client.biznoOfRow(row))].join("|");
-  return <BarGroup key={company} row={row} entries={entries} />;
+  return <BarGroup key={company} row={row} entries={entries} onSaved={onSaved} />;
 }
 
-function BarGroup({ row, entries }: BarsProps) {
+function BarGroup({ row, entries, onSaved: onSavedProp }: BarsProps) {
   const [openKind, setOpenKind] = useState<ChecklistKind | null>(null);
   const [refreshers] = useState(() => new Map<ChecklistKind, () => void>());
 
@@ -43,8 +43,15 @@ function BarGroup({ row, entries }: BarsProps) {
   const onSaved = useCallback(
     (kind: ChecklistKind) => {
       for (const [other, refresh] of refreshers) if (other !== kind) refresh();
+      onSavedProp?.(kind);
+      // 상세창의 리포트 재생성 영역(@wedly/ui-shared)이 체크리스트 변경 배지를 즉시 갱신할 수 있도록 알린다(NO.1051 §7-6).
+      if (typeof window !== "undefined") {
+        const entry = entries.find((e) => e.kind === kind);
+        const bizno = entry ? entry.client.biznoOfRow(row) : "";
+        window.dispatchEvent(new CustomEvent("wedly:checklist-saved", { detail: { kind, bizno } }));
+      }
     },
-    [refreshers],
+    [refreshers, onSavedProp, entries, row],
   );
 
   return (
