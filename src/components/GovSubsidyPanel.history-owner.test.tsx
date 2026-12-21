@@ -141,7 +141,8 @@ function render(config: GovSubsidyPanelConfig, rs: Rows, extra: Record<string, u
 
 const historyProps = () => last(captured.history);
 const historyAdapter = () => historyProps().adapter as HistoryAdapterLike;
-const FEE_JSON = '{"차수":[{"id":"t1"}]}';
+// 정산 탭이 돌려주는 실제 모양 — 차수 배열. (합친 차수를 줄마다 나눠 저장하므로 객체 모양은 쓰이지 않는다)
+const FEE_JSON = '[{"id":"t1"}]';
 // 계약정보 탭의 수수료 저장 — 패널이 SettlementInfoTab 에 넘긴 onSave 를 그대로 부른다.
 async function saveFee(config: GovSubsidyPanelConfig, rs: Rows) {
   const r = render(config, rs, { subTab: "contract", onSubTabChange: () => {}, hideSubTabBar: true });
@@ -488,13 +489,21 @@ describe("filterHistoryRows 미주입 — 예전 동작 그대로", () => {
     expect(savePolicyField).toHaveBeenCalledWith("pol-1", "계약정보_차수", FEE_JSON);
   });
 
-  it("「계약 N의 기록」 안내(historyOnly·계약 여러 건)는 예전에만 나온다 — 훅을 넣으면 합쳐 보이므로 감춘다", () => {
+  it("계약 알약(「계약 1 / 계약 2 / + 추가」)과 「계약 N의 기록」 안내는 어떤 경우에도 그려지지 않는다", () => {
     const rs = rowsOf("pol-1", "pol-2");
-    expect(render(makeConfig(), rs, { historyOnly: true }).html).toContain("위 알약으로");
-    const merged = render(makeConfig({ filterHistoryRows: policyOnly }), rs, { historyOnly: true }).html;
-    expect(merged).not.toContain("위 알약으로");
-    expect(merged).not.toContain("계약 2");
-    expect(render(makeConfig(), rs, { historyOnly: true }).html).toContain("계약 2");
-    expect(render(makeConfig({ filterHistoryRows: policyOnly }), rs, { subTab: "contract" }).html).toContain("계약 2");
+    const cases: Array<[string, GovSubsidyPanelConfig, Record<string, unknown>]> = [
+      ["훅 없음·historyOnly", makeConfig(), { historyOnly: true }],
+      ["훅 있음·historyOnly", makeConfig({ filterHistoryRows: policyOnly }), { historyOnly: true }],
+      ["훅 없음·계약 탭", makeConfig(), { subTab: "contract" }],
+      ["훅 있음·계약 탭", makeConfig({ filterHistoryRows: policyOnly }), { subTab: "contract" }],
+      ["훅 없음·기본 탭", makeConfig(), {}],
+    ];
+    for (const [name, config, extra] of cases) {
+      const html = render(config, rs, extra).html;
+      expect(html, name).not.toContain("위 알약으로");
+      expect(html, name).not.toContain("계약 1");
+      expect(html, name).not.toContain("계약 2");
+      expect(html, name).not.toContain("+ 추가");
+    }
   });
 });

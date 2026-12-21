@@ -9,8 +9,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { tierFieldsEqual } from "./tier-fields-equal";
+import { filledFieldCount, conditionRowForTier } from "./gov-merged-tiers";
 import { displayOrderNewestFirst } from "./tier-render-order";
 import { tierFieldLock, carryFieldLock } from "./tier-field-lock";
+import { pendingTierDelete, pendingTierIndex, type PendingTierDelete } from "./tier-delete-target";
 import { tierFieldHidden, carryFieldHidden, visibleTierLayout } from "./tier-field-hidden";
 import { roundTermIssue, chainKind, applyTermPatch } from "./round-term-rules";
 import { createPortal } from "react-dom";
@@ -32,7 +34,6 @@ import {
   ORDINAL_KO,
   makeEmptyTier,
   makeScoreCardId,
-  parseTiers,
   parseScoreCards,
   relabelTiers,
   generateFieldKey,
@@ -54,6 +55,7 @@ import { buildCondTargets } from "./cond-targets-helpers";
 import { typeChangeNeedsSave } from "./type-change-save";
 import { appendFieldOption } from "./field-option-append";
 import { splitHiddenFields, mergeHiddenFields } from "./hidden-fields-merge";
+import { parseTiersKeepEmpty } from "./settlement-first-tier";
 
 type RowData = Record<string, string | number | boolean | null>;
 
@@ -183,6 +185,7 @@ export default function SettlementInfoTab({
   storagePrefix = "settlement",        // hive-config 키 prefix (settlement / contract / refund)
   fieldsApiPath = "/api/entries/settlement-fields", // 컬럼 정의 받는 쪽
   sectionTitle = "정산정보",            // 화면 표시 제목 (사용 안 함 — 섹션 헤더는 부모에서)
+  rateRowForTier,
   // ── 세부 섹션 (단계 A) ──
   // 같은 영역 안에서 경정청구·정부지원금·인증제도 등 영역별로 차수 묶음을 나눌 수 있게.
   // 단계 A1 : prop 만 수신·통로 확보. UI 변경은 단계 A2 에서.
@@ -204,7 +207,8 @@ export default function SettlementInfoTab({
 }: {
   rawValue: unknown;
   row?: RowData | null;
-  onSave: (jsonValue: string) => void;
+  /** 두 번째 값은 이번 저장 직전에 화면이 보여 주던 목록(JSON) — 받는 쪽이 이번 수정으로 바뀐 부분만 고를 때 쓴다. */
+  onSave: (jsonValue: string, previousJson?: string) => void;
   readOnly?: boolean;
   isAdmin?: boolean;
   // 합계 스코어카드 블록 숨김(임베드용).
@@ -225,6 +229,15 @@ export default function SettlementInfoTab({
   storagePrefix?: string;
   fieldsApiPath?: string;
   sectionTitle?: string;
+  /**
+   * 차수마다 「수수료 비율을 어느 회사 줄에서 읽을지」 알려 주는 선택 함수.
+   *
+   * 정부지원금 상세창이 여러 계약 줄의 차수를 **한 목록으로 합쳐** 보여 주면서 생긴 자리다.
+   * 합치기 전에는 화면에 한 줄만 있어 `row` 하나면 됐지만, 합친 뒤에는 차수마다 주인이 달라
+   * **B 줄 차수의 수수료가 A 줄 계약금 기준으로 계산되어 B 줄에 저장**됐다(독립 리뷰 F3 — 돈 칸).
+   * 안 넘기면 지금까지와 100% 동일하게 `row` 하나로 계산한다(하이브·일루아·다른 분야 불변).
+   */
+  rateRowForTier?: (tier: TierData) => Record<string, unknown> | null | undefined;
   subSections?: Array<{ id: string; label: string }>;
   onUpdateSubSections?: (list: Array<{ id: string; label: string }>) => void;
   // 자동 비율 계산에 쓰는 계약정보 row 키 (하이브 "10총환급금"/"20확정수수료", 일루아 "07계약금"/"13컨설턴트수수료")
@@ -364,7 +377,9 @@ export default function SettlementInfoTab({
   // ⚠️ 마운트 시 초기값을 빈 배열로 — 서버 fetch 응답 전까지 옛 기본 컬럼이 잠깐 보이는
   // 깜빡임 방지. 서버 응답이 진실의 원천.
   const [fields, setFields] = useState<FieldDef[]>([]);
-  const [tiers, setTiers] = useState<TierData[]>(() => parseTiers(rawValue, []));
+  const [tiers, setTiers] = useState<TierData[]>(() => parseTiersKeepEmpty(rawValue, []));
+  // 화면이 마지막으로 보여 준 목록 — 원본값을 다시 읽을 때와 저장을 보낼 때마다 바꾼다(persist 참고).
+  const shownTiersRef = useRef<TierData[]>(tiers);
   const [fieldsLoaded, setFieldsLoaded] = useState(false);
   // ERP 가 설정한 스코어카드 제목 + 합산 소스 컬럼을 미러 (편집은 ERP 에서만)
   const [cardLabels, setCardLabels] = useState({
@@ -480,6 +495,21 @@ export default function SettlementInfoTab({
     [row, ratioBaseKey, ratioFeeKey, ratioBaseLabel, ratioFeeLabel]
   );
   const reversedRate = rateInfo.ok ? rateInfo.rate : null;
+  /** 이 차수의 수수료 비율 — 주인 줄을 알려 주면 그 줄 기준, 아니면 지금까지처럼 `row` 기준. */
+  const rateForTier = useCallback((tier: TierData): number | null => {
+    if (!rateRowForTier) return reversedRate;
+    const owner = rateRowForTier(tier);
+    if (!owner) return reversedRate;
+    // 주인 줄도 `row` 와 같은 모양의 행이다(칸 값은 getReversedFeeRate 가 숫자로 읽는다).
+    const info = getReversedFeeRate(owner as RowData, ratioBaseKey, ratioFeeKey, ratioBaseLabel, ratioFeeLabel);
+    return info.ok ? info.rate : null;
+  }, [rateRowForTier, reversedRate, ratioBaseKey, ratioFeeKey, ratioBaseLabel, ratioFeeLabel]);
+  /** 이 차수의 조건 수식이 읽을 줄 값 — 주인 줄을 알려 주면 그 줄(합친 목록에서 남의 줄 값을
+   *  쓰지 않게, 독립 리뷰 P1-3), 아니면 지금까지처럼 `row`. 새로 만든 차수는 `row` 로 간다. */
+  const condRowFor = useCallback(
+    (tier: TierData): RowData | undefined => conditionRowForTier<TierData, RowData>(tier, rateRowForTier, row),
+    [rateRowForTier, row],
+  );
 
   const successField = useMemo(() => {
     return fields.find((f) =>
@@ -561,11 +591,17 @@ export default function SettlementInfoTab({
   }, [fieldsApiPath]);
 
   useEffect(() => {
-    setTiers(parseTiers(rawValue, fields));
+    const parsed = parseTiersKeepEmpty(rawValue, fields);
+    shownTiersRef.current = parsed;
+    setTiers(parsed);
   }, [rawValue, fields]);
 
+  // 저장할 때 바뀌기 전 목록도 함께 넘긴다. 여러 계약 줄을 합쳐 보여 주는 정부지원 패널이 이번 수정으로
+  // 바뀐 줄만 골라 쓰게 하려는 것이다 — 서버 값을 짐작해 비교하면 저장 중 되돌림·옛 값 덮어쓰기가 생긴다(4회차 리뷰).
   const persist = useCallback((next: TierData[]) => {
-    onSave(JSON.stringify(next));
+    const previous = shownTiersRef.current;
+    shownTiersRef.current = next;
+    onSave(JSON.stringify(next), JSON.stringify(previous));
   }, [onSave]);
   // persistRef 동기 — 위에서 정의된 commitSubSectionDelete 가 호이스팅 없이 참조할 수 있게.
   useEffect(() => { persistRef.current = persist; }, [persist]);
@@ -615,8 +651,9 @@ export default function SettlementInfoTab({
       let fee = t[consultFeeField.key];
       const updated: TierData = { ...t };
 
-      if (reversedRate !== null && (fee === null || fee === undefined || fee === "")) {
-        fee = Math.round(successNum * reversedRate);
+      const tierRate = rateForTier(t);
+      if (tierRate !== null && (fee === null || fee === undefined || fee === "")) {
+        fee = Math.round(successNum * tierRate);
         updated[consultFeeField.key] = fee;
         changed = true;
       }
@@ -647,7 +684,7 @@ export default function SettlementInfoTab({
       setTiers(next);
       persist(next);
     }
-  }, [successField, consultFeeField, revenueVatField, revenueNetField, reversedRate, tiers, persist]);
+  }, [successField, consultFeeField, revenueVatField, revenueNetField, rateForTier, tiers, persist]);
 
   const updateField = useCallback((idx: number, key: string, value: string | number | null) => {
     setTiers((prev) => {
@@ -657,8 +694,9 @@ export default function SettlementInfoTab({
         const updated: TierData = { ...next[idx], [successField.key]: m };
 
         let feeNum: number | null = null;
-        if (consultFeeField && reversedRate !== null) {
-          feeNum = m === null ? null : Math.round(m * reversedRate);
+        const tierRate = rateForTier(next[idx]);
+        if (consultFeeField && tierRate !== null) {
+          feeNum = m === null ? null : Math.round(m * tierRate);
           updated[consultFeeField.key] = feeNum;
         } else if (consultFeeField) {
           const cur = updated[consultFeeField.key];
@@ -697,7 +735,7 @@ export default function SettlementInfoTab({
       persist(next);
       return next;
     });
-  }, [persist, successField, consultFeeField, revenueVatField, revenueNetField, reversedRate]);
+  }, [persist, successField, consultFeeField, revenueVatField, revenueNetField, rateForTier]);
 
   const updateTierLabel = useCallback((idx: number, newLabel: string) => {
     setTiers((prev) => {
@@ -738,13 +776,33 @@ export default function SettlementInfoTab({
     });
   }, [persist, fields]);
 
+  // 차수 삭제 — 지우기 **전에** 한 번 묻는다.
+  //
+  // 왜 (노션 「담당 컨설턴트 컬럼 …」 이아영 2026-08-25, 사장님 지시 2026-09-17)
+  //   예전에는 휴지통을 누르는 즉시 지워졌다. 되돌릴 수 없는 일에 확인 한 번이 없었고,
+  //   지워진 값이 매출·인센티브·정산 집계에서 같이 빠지는 것도 알 길이 없었다.
+  //   또 차수가 1개뿐이면 휴지통 자체가 안 떠(운영 실측 2026-09-16: 그런 계약 줄 249개)
+  //   잘못 만들어진 차수를 **화면에서 지울 방법이 아예 없었다** — 그것이 이 요청이다.
+  // 확인창은 고른 자리와 그 차수 id 를 함께 기억하고, 지울 때 지금 목록에서 id 로 다시 찾는다 —
+  // 확인창이 떠 있는 동안 목록이 밀려도 다른 차수를 지우지 않게(관문 자동 리뷰 [P1]).
+  // 상태 갱신 함수 안에서 또 상태를 바꾸거나 저장하지 않는다(겹쳐 불리면 두 번 지운다).
+  const [pendingDeleteTier, setPendingDeleteTier] = useState<PendingTierDelete | null>(null);
   const removeTier = useCallback((idx: number) => {
-    setTiers((prev) => {
-      const next = relabelTiers(prev.filter((_, i) => i !== idx));
-      persist(next);
-      return next;
-    });
-  }, [persist]);
+    setPendingDeleteTier(pendingTierDelete(tiers, idx));
+  }, [tiers]);
+  const confirmRemoveTier = useCallback(() => {
+    const pending = pendingDeleteTier;
+    setPendingDeleteTier(null);
+    const at = pendingTierIndex(tiers, pending);
+    if (at < 0) return;   // 그 사이 고른 차수가 없어졌으면 아무것도 안 지운다
+    const next = relabelTiers(tiers.filter((_, i) => i !== at));
+    setTiers(next);
+    persist(next);
+  }, [pendingDeleteTier, tiers, persist]);
+  // 확인창이 떠 있는 동안 고른 차수가 목록에서 없어지면 확인창 기억도 지운다 — 같은 id 가 다시 들어와도 창이 저절로 뜨지 않게.
+  useEffect(() => {
+    if (pendingDeleteTier !== null && pendingTierIndex(tiers, pendingDeleteTier) < 0) setPendingDeleteTier(null);
+  }, [pendingDeleteTier, tiers]);
 
   // 정산 컬럼 편집 — prompt 대신 위들리 디자인 모달
   const [fieldEditModal, setFieldEditModal] = useState<
@@ -1228,12 +1286,12 @@ export default function SettlementInfoTab({
       // 날짜 수식 칸은 숫자 합계에 포함하지 않음 (문자열 날짜이므로 0 처리)
       if (field.formulaResult === "date") return 0;
       return target.reduce((a, t) => {
-        const r = evalFormulaForTier(field, t, fields, undefined, row ?? undefined);
+        const r = evalFormulaForTier(field, t, fields, undefined, condRowFor(t));
         return a + (typeof r === "number" && Number.isFinite(r) ? r : 0);
       }, 0);
     }
     return target.reduce((a, t) => a + (typeof t[k] === "number" ? (t[k] as number) : 0), 0);
-  }, [tiersInSubSection, fields, row]);
+  }, [tiersInSubSection, fields, condRowFor]);
   // 옛 호출 호환 — 인자 1개. 항상 전체 합산.
   const sumColumn = useCallback((k: string) => sumColumnIn(k), [sumColumnIn]);
   // NO.132 — 이 칸에 '실제로 더할 값'이 하나라도 있었나. 합계 카드가 0원을 보여줄지 '-'를
@@ -1246,12 +1304,12 @@ export default function SettlementInfoTab({
     if (field?.type === "formula") {
       if (field.formulaResult === "date") return false;
       return target.some((t) => {
-        const r = evalFormulaForTier(field, t, fields, undefined, row ?? undefined);
+        const r = evalFormulaForTier(field, t, fields, undefined, condRowFor(t));
         return typeof r === "number" && Number.isFinite(r);
       });
     }
     return target.some((t) => typeof t[k] === "number");
-  }, [tiersInSubSection, fields, row]);
+  }, [tiersInSubSection, fields, condRowFor]);
   // 직접 수식 항목 배열을 base 에 순차 적용 — 합산/차감/전체 3 곳에서 공통 사용
   // unit=column 이면 그 컬럼 합계를 값으로 사용.
   //   ★ subId 가 있으면 그 영역 차수만 합산 (통합 탭 = subId 없음 → 전체)
@@ -2000,15 +2058,19 @@ export default function SettlementInfoTab({
           return new Set([...count.entries()].filter(([, n]) => n > 1).map(([id]) => id));
         })();
 
+        // canRemove: 차수가 1개뿐이어도 지울 수 있다 — 예전에는 `tiers.length > 1` 이라 휴지통이
+        // 아예 안 떠서, 잘못 만들어진 차수를 화면에서 지울 방법이 없었다(이아영 2026-08-25 요청,
+        // 운영 실측 2026-09-16: 차수 1개짜리 계약 줄 249개). 마지막 차수를 지워도 계약 줄은 남고
+        // 「+ 1차 … 추가」로 다시 만들 수 있다. 실제 삭제는 확인창을 지나야 일어난다.
         const renderTierCard = (tier: TierData, idx: number) => (
           <TierCard
             key={tier.id}
             tier={tier}
             fields={fields}
             index={idx}
-            canRemove={!readOnly && tiers.length > 1}
+            canRemove={!readOnly}
             readOnly={readOnly}
-            autoFeeKey={consultFeeField && reversedRate !== null ? consultFeeField.key : null}
+            autoFeeKey={consultFeeField && (rateForTier(tier) !== null) ? consultFeeField.key : null}
             autoRevenueVatKey={revenueVatField?.key || null}
             autoRevenueNetKey={revenueNetField?.key || null}
             successKey={successField?.key || null}
@@ -2034,7 +2096,7 @@ export default function SettlementInfoTab({
                 .catch(() => { /* ignore */ });
             } : undefined}
             rowLayout={rowLayout}
-            conditionValues={row ?? undefined}
+            conditionValues={condRowFor(tier)}
             onAddFieldOption={canEditColumns ? addOptionToField : undefined}
           />
         );
@@ -2566,6 +2628,59 @@ export default function SettlementInfoTab({
           </div>
         </div>
       )}
+
+      {/* 차수 삭제 확인 모달 — 지우기 전에 「무엇을 지우는지」 보여 주고 한 번 묻는다.
+          값이 든 칸 수·주요 값·집계에서 빠진다는 경고를 함께 적는다(사장님 지시 2026-09-17). */}
+      {pendingDeleteTier !== null && (() => {
+        const idx = pendingTierIndex(tiers, pendingDeleteTier);
+        const target = tiers[idx];
+        if (!target) return null;
+        const ordinal = ORDINAL_KO[idx] || `${idx + 1}차`;
+        const shown = fields
+          .filter((f) => !f.key.startsWith("_"))
+          .map((f) => ({ label: f.label, value: target[f.key] }))
+          .filter((x) => x.value !== null && x.value !== undefined && String(x.value).trim() !== "")
+          .slice(0, 4);
+        const filled = filledFieldCount(target);
+        return (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={`${ordinal} 차수 삭제 확인`}>
+            <div className="absolute inset-0 bg-black/40 backdrop-blur-[2px]" onClick={() => setPendingDeleteTier(null)} />
+            <div className="relative w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-wedly-bd animate-modal-in">
+              <div className="px-5 pt-5 pb-3 flex items-start gap-3">
+                <div className="flex-shrink-0 w-10 h-10 rounded-full bg-wedly-bg-red flex items-center justify-center">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-wedly-red-ink">
+                    <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
+                  </svg>
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-wedly-sub font-bold text-wedly-navy break-keep">「{ordinal} {tierSuffix || ""}」 차수를 삭제할까요?</h3>
+                  <p className="mt-1 text-[12px] text-wedly-muted break-keep">{sectionTitle || "차수"} · 값이 든 칸 {filled}칸</p>
+                </div>
+              </div>
+              {shown.length > 0 && (
+                <div className="mx-5 mb-3 rounded-xl border border-wedly-bd overflow-hidden">
+                  {shown.map((x) => (
+                    <div key={x.label} className="flex items-center justify-between gap-3 px-3 py-1.5 text-[12px] border-b border-wedly-bd last:border-b-0">
+                      <span className="text-wedly-t2 flex-shrink-0">{x.label}</span>
+                      <span className="font-semibold tabular-nums truncate">{String(x.value)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="px-5 pb-4">
+                <p className="rounded-xl border border-wedly-bd-red bg-wedly-bg-red px-3 py-2 text-[12px] leading-relaxed text-wedly-red-ink break-keep">
+                  {tiers.length === 1 ? "이 회사의 마지막 차수입니다. 지워도 회사 자료는 남고 아래 「추가」로 다시 만들 수 있습니다. " : ""}
+                  지우면 되돌릴 수 없고, 매출·인센티브·정산 집계에서 이 차수가 빠집니다.
+                </p>
+              </div>
+              <div className="px-5 py-3 bg-wedly-bg-gray/50 border-t border-wedly-bd/60 flex items-center justify-end gap-2">
+                <button onClick={() => setPendingDeleteTier(null)} className="px-4 py-2 text-[13px] font-medium text-wedly-t2 bg-white border border-wedly-bd rounded-lg hover:bg-wedly-bg-gray transition-colors">취소</button>
+                <button onClick={confirmRemoveTier} className="px-4 py-2 text-[13px] font-bold text-white bg-wedly-red rounded-lg hover:brightness-110 transition-colors">삭제</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* 스코어카드 삭제 확인 모달 */}
       {pendingDeleteCardId && (() => {
