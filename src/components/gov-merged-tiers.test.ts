@@ -9,6 +9,9 @@ import {
   tierHasContent,
   filledFieldCount,
   parseTierArray,
+  tierListChanged,
+  keepDroppedTierKeys,
+  conditionRowForTier,
 } from "./gov-merged-tiers";
 
 const KEY = "계약정보_차수";
@@ -235,4 +238,74 @@ describe("tierHasContent · filledFieldCount — 삭제 확인창이 보여 줄 
     expect(filledFieldCount({ id: "t", label: "1차 정산", 계약금: 2200000, 계약일: "2026-08-03", 담당컨설턴트: "손문기" })).toBe(3);
   });
   it("숫자 0 도 값이다", () => expect(tierHasContent({ id: "t", 계약금: 0 })).toBe(true));
+});
+
+describe("tierListChanged — 손대지 않은 계약 줄은 「그대로」 (독립 리뷰 P1-1)", () => {
+  // 화면 부품(parseTiers)이 돌려주는 모양: 칸 정의에 없는 키는 떨구고, 빈 칸은 null·"" 로 채운다.
+  const stored = [{ id: "t1", 금액: "1000", 매출VAT포함: 1100, ERP칸: "값" }];
+  const screen = [{ id: "t1", label: "1차 정산", 금액: 1000, 메모: "", 계약일: null }];
+
+  it("화면이 키를 떨구고 빈 칸을 채우고 숫자 글자를 숫자로 바꿔도 바뀐 것이 아니다", () => {
+    expect(tierListChanged(stored, screen)).toBe(false);
+  });
+  it("값을 고치면 바뀐 것이다", () => {
+    expect(tierListChanged(stored, [{ ...screen[0], 금액: 2000 }])).toBe(true);
+    expect(tierListChanged(stored, [{ ...screen[0], 메모: "새 메모" }])).toBe(true);
+  });
+  it("차수 이름(label)만 다시 매겨진 것은 바뀐 것이 아니다", () => {
+    expect(tierListChanged(stored, [{ ...screen[0], label: "2차 정산" }])).toBe(false);
+  });
+  it("줄 안 순서만 다르면 바뀐 것이 아니다 — 원래 id 로 짝짓는다", () => {
+    const b = [{ id: "a", 금액: 1 }, { id: "b", 금액: 2 }];
+    expect(tierListChanged(b, [{ id: "b", 금액: 2 }, { id: "a", 금액: 1 }])).toBe(false);
+  });
+  it("차수를 더하거나 지우면 바뀐 것이다", () => {
+    expect(tierListChanged(stored, [...screen, { id: "new", label: "", 금액: 1, 메모: "", 계약일: null }])).toBe(true);
+    expect(tierListChanged(stored, [])).toBe(true);
+    expect(tierListChanged([], [])).toBe(false);
+  });
+  it("처음 보는 id 의 차수는 바뀐 것이다", () => {
+    expect(tierListChanged(stored, [{ ...screen[0], id: "t9" }])).toBe(true);
+  });
+  it("화면이 지키는 기록 키(_ovr_)를 지우면 바뀐 것이고, 그대로면 아니다", () => {
+    const b = [{ id: "t1", 금액: 1, _ovr_금액: 5 }];
+    expect(tierListChanged(b, [{ id: "t1", 금액: 1 }])).toBe(true);
+    expect(tierListChanged(b, [{ id: "t1", 금액: 1, _ovr_금액: 5 }])).toBe(false);
+  });
+  it("id 없는 옛 차수는 개수가 같으면 순서대로 짝짓는다", () => {
+    const b = [{ 금액: 1 }, { 금액: 2 }];
+    expect(tierListChanged(b, [{ 금액: 1 }, { 금액: 2 }])).toBe(false);
+    expect(tierListChanged(b, [{ 금액: 1 }, { 금액: 3 }])).toBe(true);
+  });
+});
+
+describe("keepDroppedTierKeys — 고친 줄을 저장해도 화면에 없는 칸 값은 지킨다 (독립 리뷰 P1-1)", () => {
+  it("숨긴 매출 칸·ERP 칸을 되살리고 화면 값은 덮지 않는다", () => {
+    const out = keepDroppedTierKeys(
+      [{ id: "t1", label: "옛 이름", 금액: 1, 매출VAT포함: 1100, ERP칸: "값", _ovr_금액: 5 }],
+      [{ id: "t1", label: "1차 정산", 금액: 2 }],
+    );
+    expect(out).toEqual([{ id: "t1", label: "1차 정산", 금액: 2, 매출VAT포함: 1100, ERP칸: "값" }]);
+  });
+  it("새로 만든 차수는 그대로 둔다", () => {
+    const next = [{ id: "new", 금액: 3 }];
+    expect(keepDroppedTierKeys([{ id: "t1", ERP칸: "값" }], next)).toEqual(next);
+  });
+  it("id 없는 차수는 개수가 다르면 되살리지 않는다 — 엉뚱한 차수 값을 옮겨 붙이지 않게", () => {
+    const out = keepDroppedTierKeys([{ 금액: 1, ERP칸: "가" }, { 금액: 2, ERP칸: "나" }], [{ 금액: 2 }]);
+    expect(out).toEqual([{ 금액: 2 }]);
+  });
+});
+
+describe("conditionRowForTier — 조건 수식은 그 차수의 주인 줄 값으로 (독립 리뷰 P1-3)", () => {
+  const rows: Record<string, Record<string, unknown>> = { gm0: { 지원유형: "A" }, gm1: { 지원유형: "B" } };
+  const byOwner = (t: { id: string }) => rows[t.id.split("~")[0]] ?? null;
+  it("주인 줄을 알면 그 줄 값을 쓴다", () => {
+    expect(conditionRowForTier({ id: "gm1~t2" }, byOwner, { 지원유형: "A" })).toEqual({ 지원유형: "B" });
+  });
+  it("주인 줄을 모르면(새 차수·합치지 않는 화면) 기본 줄 값을 쓴다", () => {
+    expect(conditionRowForTier({ id: "tier-new" }, byOwner, { 지원유형: "A" })).toEqual({ 지원유형: "A" });
+    expect(conditionRowForTier({ id: "gm1~t2" }, undefined, { 지원유형: "A" })).toEqual({ 지원유형: "A" });
+    expect(conditionRowForTier({ id: "x" }, undefined, null)).toBeUndefined();
+  });
 });

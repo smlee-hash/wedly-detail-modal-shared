@@ -216,3 +216,131 @@ export function filledFieldCount(tier: TierObject | undefined | null): number {
   }
   return n;
 }
+
+/**
+ * 차수의 조건 수식·합계가 읽을 줄 값 (독립 리뷰 P1-3).
+ * 합친 목록에서는 차수마다 주인 계약 줄이 다르다 — 주인 줄을 알면 그 줄, 모르면(새로 만든 차수·
+ * 합치지 않는 화면) 화면의 기본 줄(`row`). 알약 시절 「고른 계약 줄 값」으로 계산하던 것과 같다.
+ */
+export function conditionRowForTier<T, R>(
+  tier: T,
+  rateRowForTier: ((tier: T) => unknown) | undefined,
+  row: R | null | undefined,
+): R | undefined {
+  const owner = rateRowForTier ? (rateRowForTier(tier) as R | null | undefined) : null;
+  return owner ?? row ?? undefined;
+}
+
+/**
+ * 화면 부품(`parseTiers`)이 접두사로 직접 지키는 기록 키(수동 수정값·계산 기록 등).
+ * 화면이 돌려준 값에 이 키가 없으면 **화면이 지운 것**이다 — 되살리지 않는다.
+ * (@wedly/ui-shared 의 TIER_OVERRIDE_PREFIX·TIER_MANAGED_PREFIX·TIER_FEE_*_PREFIX 와 같은 값.
+ *  그 상수가 없는 옛 판을 무는 앱이 있어 가져오지 않고 적어 둔다.)
+ */
+const MANAGED_TIER_PREFIXES = ["_ovr_", "_cf_", "_fs_", "_fsr_", "_fsb_", "_fsk_"];
+
+function isManagedTierKey(k: string): boolean {
+  return MANAGED_TIER_PREFIXES.some((p) => k.startsWith(p));
+}
+
+/**
+ * 저장값을 화면이 돌려준 값과 **같은 규칙으로** 맞춘다 — `parseTiers` 가 칸을 읽는 규칙 그대로다.
+ * 글자 칸은 글자가 아니면 "", 숫자 칸은 숫자로(빈 값·못 읽는 값은 null).
+ * 화면 값의 꼴(글자/숫자/null)로 칸 종류를 안다 — 화면 부품은 글자 칸을 늘 글자로 돌려준다.
+ */
+function normalizeLike(sample: unknown, v: unknown): unknown {
+  if (typeof sample === "string") return typeof v === "string" ? v : "";
+  if (typeof sample === "number" || sample === null) {
+    if (typeof v === "number") return v;
+    if (v === null || v === undefined || v === "") return null;
+    return Number(v) || null;
+  }
+  return v;
+}
+
+function sameTierValue(a: unknown, b: unknown): boolean {
+  if (typeof a === "number" && typeof b === "number") return a === b || (Number.isNaN(a) && Number.isNaN(b));
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+/**
+ * 화면이 돌려준 차수(next)마다 같은 저장 차수(before)를 짝짓는다 — **원래 id** 로.
+ * 줄 안 순서가 합친 목록 순서와 달라도 짝이 맞는다. id 없는 옛 차수는 그 개수가
+ * 양쪽 같을 때만 순서대로 짝짓는다(하나를 지운 경우 엉뚱한 차수와 짝짓지 않게).
+ */
+function pairTiers(
+  before: ReadonlyArray<TierObject>,
+  next: ReadonlyArray<TierObject>,
+): Array<TierObject | undefined> {
+  const byId = new Map<string, TierObject[]>();
+  const noIdBefore: TierObject[] = [];
+  for (const b of before) {
+    const id = tierIdOf(b);
+    if (!id) {
+      noIdBefore.push(b);
+      continue;
+    }
+    const list = byId.get(id);
+    if (list) list.push(b);
+    else byId.set(id, [b]);
+  }
+  const noIdNextCount = next.filter((n) => !tierIdOf(n)).length;
+  const noIdUsable = noIdNextCount === noIdBefore.length;
+  return next.map((n) => {
+    const id = tierIdOf(n);
+    if (!id) return noIdUsable ? noIdBefore.shift() : undefined;
+    return byId.get(id)?.shift();
+  });
+}
+
+/**
+ * 한 계약 줄의 차수가 **실제로 바뀌었나** (독립 리뷰 P1-1).
+ *
+ * 화면 부품은 칸 정의에 없는 키를 떨구고 빈 칸을 null·"" 로 채워 돌려준다. 그래서 저장값과
+ * 글자 그대로 비교하면 **손대지 않은 계약 줄도 「바뀜」** 으로 나와 다시 저장되고, 그때 화면에
+ * 없는 칸(숨긴 매출 칸·ERP 에서 만든 칸) 값이 빠졌다. 여기서는 화면과 같은 규칙으로 맞춰 본다.
+ *   - 차수 수가 다르거나 짝이 없는 차수(새로 만든 차수)가 있으면 바뀜.
+ *   - 화면 값에 있는 칸은 저장값을 같은 규칙으로 맞춘 뒤 비교한다.
+ *   - 차수 이름(label)은 합친 목록 자리로 다시 매겨질 수 있어 비교하지 않는다.
+ *   - 화면이 지키는 기록 키(_ovr_ 등)가 저장값엔 있는데 화면 값에 없으면 지운 것 — 바뀜.
+ */
+export function tierListChanged(before: ReadonlyArray<TierObject>, next: ReadonlyArray<TierObject>): boolean {
+  if (before.length !== next.length) return true;
+  const pairs = pairTiers(before, next);
+  for (let i = 0; i < next.length; i += 1) {
+    const b = pairs[i];
+    const n = next[i] ?? {};
+    if (!b) return true;
+    for (const [k, v] of Object.entries(n)) {
+      if (k === "id" || k === "label") continue;
+      if (!sameTierValue(v, normalizeLike(v, b[k]))) return true;
+    }
+    for (const [k, v] of Object.entries(b)) {
+      if (k in n || !isManagedTierKey(k)) continue;
+      if (v !== null && v !== undefined && v !== "") return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 바뀐 줄을 저장할 때 — 화면 부품이 떨군 키를 저장값에서 되살린다 (독립 리뷰 P1-1).
+ * 화면에 없는 칸(숨긴 매출 칸·ERP 에서 만든 칸)의 값이 저장 한 번에 사라지지 않게 한다.
+ * id·label 과 화면이 지키는 기록 키(_ovr_ 등)는 되살리지 않는다 — 화면 값이 정답이다.
+ */
+export function keepDroppedTierKeys(
+  before: ReadonlyArray<TierObject>,
+  next: ReadonlyArray<TierObject>,
+): TierObject[] {
+  const pairs = pairTiers(before, next);
+  return next.map((n, i) => {
+    const b = pairs[i];
+    if (!b) return n;
+    const out: TierObject = { ...n };
+    for (const [k, v] of Object.entries(b)) {
+      if (k === "id" || k === "label" || isManagedTierKey(k) || k in out) continue;
+      out[k] = v;
+    }
+    return out;
+  });
+}

@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { tierFieldsEqual } from "./tier-fields-equal";
-import { filledFieldCount } from "./gov-merged-tiers";
+import { filledFieldCount, conditionRowForTier } from "./gov-merged-tiers";
 import { displayOrderNewestFirst } from "./tier-render-order";
 import { tierFieldLock, carryFieldLock } from "./tier-field-lock";
 import { tierFieldHidden, carryFieldHidden, visibleTierLayout } from "./tier-field-hidden";
@@ -500,6 +500,12 @@ export default function SettlementInfoTab({
     const info = getReversedFeeRate(owner as RowData, ratioBaseKey, ratioFeeKey, ratioBaseLabel, ratioFeeLabel);
     return info.ok ? info.rate : null;
   }, [rateRowForTier, reversedRate, ratioBaseKey, ratioFeeKey, ratioBaseLabel, ratioFeeLabel]);
+  /** 이 차수의 조건 수식이 읽을 줄 값 — 주인 줄을 알려 주면 그 줄(합친 목록에서 남의 줄 값을
+   *  쓰지 않게, 독립 리뷰 P1-3), 아니면 지금까지처럼 `row`. 새로 만든 차수는 `row` 로 간다. */
+  const condRowFor = useCallback(
+    (tier: TierData): RowData | undefined => conditionRowForTier<TierData, RowData>(tier, rateRowForTier, row),
+    [rateRowForTier, row],
+  );
 
   const successField = useMemo(() => {
     return fields.find((f) =>
@@ -1266,12 +1272,12 @@ export default function SettlementInfoTab({
       // 날짜 수식 칸은 숫자 합계에 포함하지 않음 (문자열 날짜이므로 0 처리)
       if (field.formulaResult === "date") return 0;
       return target.reduce((a, t) => {
-        const r = evalFormulaForTier(field, t, fields, undefined, row ?? undefined);
+        const r = evalFormulaForTier(field, t, fields, undefined, condRowFor(t));
         return a + (typeof r === "number" && Number.isFinite(r) ? r : 0);
       }, 0);
     }
     return target.reduce((a, t) => a + (typeof t[k] === "number" ? (t[k] as number) : 0), 0);
-  }, [tiersInSubSection, fields, row]);
+  }, [tiersInSubSection, fields, condRowFor]);
   // 옛 호출 호환 — 인자 1개. 항상 전체 합산.
   const sumColumn = useCallback((k: string) => sumColumnIn(k), [sumColumnIn]);
   // NO.132 — 이 칸에 '실제로 더할 값'이 하나라도 있었나. 합계 카드가 0원을 보여줄지 '-'를
@@ -1284,12 +1290,12 @@ export default function SettlementInfoTab({
     if (field?.type === "formula") {
       if (field.formulaResult === "date") return false;
       return target.some((t) => {
-        const r = evalFormulaForTier(field, t, fields, undefined, row ?? undefined);
+        const r = evalFormulaForTier(field, t, fields, undefined, condRowFor(t));
         return typeof r === "number" && Number.isFinite(r);
       });
     }
     return target.some((t) => typeof t[k] === "number");
-  }, [tiersInSubSection, fields, row]);
+  }, [tiersInSubSection, fields, condRowFor]);
   // 직접 수식 항목 배열을 base 에 순차 적용 — 합산/차감/전체 3 곳에서 공통 사용
   // unit=column 이면 그 컬럼 합계를 값으로 사용.
   //   ★ subId 가 있으면 그 영역 차수만 합산 (통합 탭 = subId 없음 → 전체)
@@ -2076,7 +2082,7 @@ export default function SettlementInfoTab({
                 .catch(() => { /* ignore */ });
             } : undefined}
             rowLayout={rowLayout}
-            conditionValues={row ?? undefined}
+            conditionValues={condRowFor(tier)}
             onAddFieldOption={canEditColumns ? addOptionToField : undefined}
           />
         );

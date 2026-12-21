@@ -41,7 +41,14 @@ import {
   ContractLockedError, resolveContractLock,
 } from "./gov-contract-lock";
 import { buildGovEvalBase } from "./gov-eval-context";
-import { mergeTiersAcrossRows, splitMergedTiers, parseMergedTierId, parseTierArray } from "./gov-merged-tiers";
+import {
+  mergeTiersAcrossRows,
+  splitMergedTiers,
+  parseMergedTierId,
+  parseTierArray,
+  tierListChanged,
+  keepDroppedTierKeys,
+} from "./gov-merged-tiers";
 
 // dms 두 갈래 핀의 prop 차이를 흡수(느슨한 타입). 런타임은 각 갈래 컴포넌트가 자기 prop 만 사용.
 const SettlementInfoTab = SettlementInfoTabBase as unknown as ComponentType<Record<string, unknown>>;
@@ -498,9 +505,11 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       const failed: string[] = [];
       let firstError = "";
       for (const [ownerId, tiers] of byOwner) {
-        const before = JSON.stringify(parseTierArray((policyRows.find((r) => r.entryId === ownerId)?.row ?? {})[key]));
-        const after = JSON.stringify(tiers);
-        if (before === after) continue; // 안 바뀐 줄은 건드리지 않는다
+        const before = parseTierArray((policyRows.find((r) => r.entryId === ownerId)?.row ?? {})[key]);
+        // 안 바뀐 줄은 건드리지 않는다 — 화면이 떨군 키·빈 칸 채움 때문에 글자 비교로는 늘 「바뀜」이라
+        // 화면과 같은 규칙으로 맞춰 본다. 바뀐 줄도 화면에 없는 칸 값은 되살려 저장한다(독립 리뷰 P1-1).
+        if (!tierListChanged(before, tiers)) continue;
+        const after = JSON.stringify(keepDroppedTierKeys(before, tiers));
         try {
           await config.savePolicyField(ownerId, key, after);
           wrote.push(ownerId);
