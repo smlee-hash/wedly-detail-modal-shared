@@ -207,7 +207,8 @@ export default function SettlementInfoTab({
 }: {
   rawValue: unknown;
   row?: RowData | null;
-  onSave: (jsonValue: string) => void;
+  /** 두 번째 값은 이번 저장 직전에 화면이 보여 주던 목록(JSON) — 받는 쪽이 이번 수정으로 바뀐 부분만 고를 때 쓴다. */
+  onSave: (jsonValue: string, previousJson?: string) => void;
   readOnly?: boolean;
   isAdmin?: boolean;
   // 합계 스코어카드 블록 숨김(임베드용).
@@ -377,6 +378,8 @@ export default function SettlementInfoTab({
   // 깜빡임 방지. 서버 응답이 진실의 원천.
   const [fields, setFields] = useState<FieldDef[]>([]);
   const [tiers, setTiers] = useState<TierData[]>(() => parseTiersKeepEmpty(rawValue, []));
+  // 화면이 마지막으로 보여 준 목록 — 원본값을 다시 읽을 때와 저장을 보낼 때마다 바꾼다(persist 참고).
+  const shownTiersRef = useRef<TierData[]>(tiers);
   const [fieldsLoaded, setFieldsLoaded] = useState(false);
   // ERP 가 설정한 스코어카드 제목 + 합산 소스 컬럼을 미러 (편집은 ERP 에서만)
   const [cardLabels, setCardLabels] = useState({
@@ -588,11 +591,17 @@ export default function SettlementInfoTab({
   }, [fieldsApiPath]);
 
   useEffect(() => {
-    setTiers(parseTiersKeepEmpty(rawValue, fields));
+    const parsed = parseTiersKeepEmpty(rawValue, fields);
+    shownTiersRef.current = parsed;
+    setTiers(parsed);
   }, [rawValue, fields]);
 
+  // 저장할 때 바뀌기 전 목록도 함께 넘긴다. 여러 계약 줄을 합쳐 보여 주는 정부지원 패널이 이번 수정으로
+  // 바뀐 줄만 골라 쓰게 하려는 것이다 — 서버 값을 짐작해 비교하면 저장 중 되돌림·옛 값 덮어쓰기가 생긴다(4회차 리뷰).
   const persist = useCallback((next: TierData[]) => {
-    onSave(JSON.stringify(next));
+    const previous = shownTiersRef.current;
+    shownTiersRef.current = next;
+    onSave(JSON.stringify(next), JSON.stringify(previous));
   }, [onSave]);
   // persistRef 동기 — 위에서 정의된 commitSubSectionDelete 가 호이스팅 없이 참조할 수 있게.
   useEffect(() => { persistRef.current = persist; }, [persist]);

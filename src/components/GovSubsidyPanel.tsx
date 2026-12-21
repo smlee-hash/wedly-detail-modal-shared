@@ -47,7 +47,6 @@ import {
   parseMergedTierId,
   parseTierArray,
   tierListChanged,
-  type TierObject,
 } from "./gov-merged-tiers";
 
 // dms 두 갈래 핀의 prop 차이를 흡수(느슨한 타입). 런타임은 각 갈래 컴포넌트가 자기 prop 만 사용.
@@ -219,8 +218,8 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     const [userName, setUserName] = useState("");
     const createdIdRef = useRef<string>("");
     const createPromiseRef = useRef<Promise<string> | null>(null);
-    // 합친 차수 저장 — 줄·칸마다 마지막으로 저장에 성공한 값과 그때의 rows 지문(saveMergedTiers 참고).
-    const lastSavedTiersRef = useRef(new Map<string, { policyKey: string; tiers: TierObject[] }>());
+    // 합친 차수 저장은 한 번에 하나씩 차례로 보낸다 — 늦게 도착한 앞 저장이 뒤 저장(되돌림 등)을 덮지 않게(saveMergedTiers).
+    const tierSaveChainRef = useRef<Promise<void>>(Promise.resolve());
 
     useEffect(() => {
       adapter.api.currentUser().then((u) => setUserName(u?.name ?? "")).catch(() => {});
@@ -481,8 +480,15 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [policyKey]);
 
-    /** 합친 목록이 저장될 때 — 줄마다 나눠 저장한다. 바뀐 줄만 실제로 보낸다. */
-    async function saveMergedTiers(key: string, json: string) {
+    /** 합친 목록이 저장될 때 — 앞 저장이 끝난 뒤에 차례로 보낸다. 앞 저장이 실패해도 뒤 저장은 보낸다. */
+    function saveMergedTiers(key: string, json: string, previousJson?: string): Promise<void> {
+      const run = tierSaveChainRef.current.then(() => saveMergedTiersNow(key, json, previousJson));
+      tierSaveChainRef.current = run.catch(() => {});
+      return run;
+    }
+
+    /** 줄마다 나눠 저장한다. 이번 수정으로 바뀐 줄만 실제로 보낸다. */
+    async function saveMergedTiersNow(key: string, json: string, previousJson?: string) {
       if (!config.savePolicyField) return;
       setErr(null);
       let parsed: unknown;
@@ -500,6 +506,11 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
         return;
       }
       const byOwner = splitMergedTiers(saved, owners);
+      // 비교 기준은 화면이 이번 수정 직전에 보여 주던 목록이다(SettlementInfoTab persist 가 함께 넘긴다).
+      // 서버 값을 짐작해(rows·방금 저장한 값) 비교하면 저장 중 되돌림을 건너뛰거나, 하위 탭을 다시 열어
+      // 옛 값을 보는 화면이 손대지 않은 줄을 옛 값으로 덮는다(4회차 리뷰). 못 받았으면 rows 와 비교한다.
+      const previous = previousJson === undefined ? null : parseTierArray(previousJson);
+      const beforeByOwner = previous ? splitMergedTiers(previous, owners) : null;
       // ★어느 줄이 실제로 써졌는지 센다. 중간에 실패해도 **이미 써진 것은 화면에 반영**해야
       //   한다 — 안 그러면 화면은 옛 상태를 계속 보여 주고 서버만 바뀐 「반쪽 저장」이 된다.
       //   실패한 줄은 건수를 들어 알린다.
@@ -507,13 +518,8 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       const failed: string[] = [];
       let firstError = "";
       for (const [ownerId, tiers] of byOwner) {
-        // 비교 기준은 「서버에 있는 값」이다. 방금 저장에 성공한 값은 다시 읽기가 오기 전까지 rows 에 없으므로
-        // 그 값을 기억해 두고 쓴다 — 안 그러면 A→B 저장 직후 B→A 로 되돌린 저장을 옛 rows(A)와 같다고 보고
-        // 건너뛴다(관문 자동 리뷰 [P1]). 다시 읽어 rows 가 바뀌면(policyKey) 기억한 값은 버리고 rows 를 본다.
-        const memoKey = `${ownerId}\u0001${key}`;
-        const memo = lastSavedTiersRef.current.get(memoKey);
-        const before = memo && memo.policyKey === policyKey
-          ? memo.tiers
+        const before = beforeByOwner
+          ? (beforeByOwner.get(ownerId) ?? [])
           : parseTierArray((policyRows.find((r) => r.entryId === ownerId)?.row ?? {})[key]);
         // 안 바뀐 줄은 건드리지 않는다 — 화면이 떨군 키·빈 칸 채움 때문에 글자 비교로는 늘 「바뀜」이라
         // 화면과 같은 규칙으로 맞춰 본다(독립 리뷰 P1-1). 바뀐 줄은 화면 값 그대로 — 알약 시절과 같다.
@@ -521,7 +527,6 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
         const after = JSON.stringify(tiers);
         try {
           await config.savePolicyField(ownerId, key, after);
-          lastSavedTiersRef.current.set(memoKey, { policyKey, tiers });
           wrote.push(ownerId);
         } catch (e) {
           failed.push(ownerId);
@@ -557,7 +562,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     };
 
     // 저장 약속(Promise)을 그대로 돌려준다 — 호출한 쪽이 끝나기를 기다릴 수 있어야 한다(원래 onSaveFor 와 같은 동작).
-    const onSaveTiersFor = (key: string) => (canEditValues ? (json: string) => saveMergedTiers(key, json) : () => {});
+    const onSaveTiersFor = (key: string) => (canEditValues ? (json: string, previousJson?: string) => saveMergedTiers(key, json, previousJson) : () => {});
     // 조건 "기준 칸" 표준 후보를 만드는 함수 — 앱(어댑터)이 넘겨줄 때만 쓴다.
     // 화면 부품(@wedly/ui-shared)에서 직접 가져오면, 그 함수가 없는 판을 무는 앱(하이브·일루아 v0.29)이
     // 화면을 열기도 전에 빌드에서 죽는다. 그래서 앱이 주입하는 형태로 받는다.

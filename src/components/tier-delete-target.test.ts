@@ -36,6 +36,17 @@ describe("pendingTierIndex — 확인창에서 고른 차수를 지금 목록에
     expect(pendingTierIndex([{ 금액: 1 }, { id: "x", 금액: 2 }], pending)).toBe(-1);
   });
 
+  it("같은 id 차수가 둘이면 고른 자리(2차)를 지운다 — 첫 자리(1차)를 지우지 않는다(4회차 리뷰)", () => {
+    const list = [{ id: "t1", 금액: 1 }, { id: "t1", 금액: 2 }];
+    expect(pendingTierIndex(list, pendingTierDelete(list, 1))).toBe(1);
+    expect(pendingTierIndex(list, pendingTierDelete(list, 0))).toBe(0);
+  });
+
+  it("같은 id 차수가 둘인데 목록 길이가 바뀌었으면 어느 것인지 몰라 지우지 않는다", () => {
+    const pending = pendingTierDelete([{ id: "x" }, { id: "t1", 금액: 1 }, { id: "t1", 금액: 2 }], 1);
+    expect(pendingTierIndex([{ id: "t1", 금액: 1 }, { id: "t1", 금액: 2 }], pending)).toBe(-1);
+  });
+
   it("없는 자리·빈 확인창은 -1", () => {
     expect(pendingTierIndex([A], null)).toBe(-1);
     expect(pendingTierIndex([A], pendingTierDelete([A], 5))).toBe(-1);

@@ -222,31 +222,72 @@ describe("차수 합치기 — 저장은 원래 줄로 되돌린다", () => {
   it("저장 뒤 다시 읽기가 오기 전에 값을 원래대로 되돌려도 되돌린 값을 저장한다(관문 리뷰 — 되돌림 저장 누락)", async () => {
     const r = rowsWith({ "pol-1": { 계약정보_차수: [{ id: T1, 금액: 100 }] } });
     const { tab } = renderTab(r, "contract");
-    const onSave = tab.onSave as (json: string) => void | Promise<void>;
+    const onSave = tab.onSave as (json: string, prev?: string) => void | Promise<void>;
     const tiers = rawTiers(tab);
-    await onSave(JSON.stringify(tiers.map((t) => ({ ...t, 금액: 200 }))));
+    const v200 = JSON.stringify(tiers.map((t) => ({ ...t, 금액: 200 })));
+    await onSave(v200, JSON.stringify(tiers));
     await new Promise((resolve) => setTimeout(resolve, 0));
     // 다시 읽기 전 — rows 는 아직 100 이다. 사용자가 오타를 알아채고 100 으로 되돌린다.
-    await onSave(JSON.stringify(tiers.map((t) => ({ ...t, 금액: 100 }))));
+    await onSave(JSON.stringify(tiers.map((t) => ({ ...t, 금액: 100 }))), v200);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(savePolicyField).toHaveBeenCalledTimes(2);
     expect(savePolicyField.mock.calls[0]).toEqual(["pol-1", "계약정보_차수", JSON.stringify([{ id: T1, 금액: 200 }])]);
     expect(savePolicyField.mock.calls[1]).toEqual(["pol-1", "계약정보_차수", JSON.stringify([{ id: T1, 금액: 100 }])]);
   });
 
-  it("저장에 실패한 값은 기억하지 않는다 — 실패 뒤 원래 값으로 되돌리면 서버와 같아 다시 보내지 않는다", async () => {
+  it("앞 저장이 응답을 기다리는 동안 되돌린 값도 저장하고, 앞 저장이 끝난 뒤에 보낸다(4회차 리뷰 — 저장 중 되돌림 누락)", async () => {
+    let finishFirst: () => void = () => {};
+    savePolicyField.mockImplementationOnce(() => new Promise<void>((resolve) => { finishFirst = resolve; }));
+    const r = rowsWith({ "pol-1": { 계약정보_차수: [{ id: T1, 금액: 100 }] } });
+    const { tab } = renderTab(r, "contract");
+    const onSave = tab.onSave as (json: string, prev?: string) => void | Promise<void>;
+    const tiers = rawTiers(tab);
+    const v100 = JSON.stringify(tiers);
+    const v200 = JSON.stringify(tiers.map((t) => ({ ...t, 금액: 200 })));
+    const first = onSave(v200, v100);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const second = onSave(v100, v200);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // 앞 저장이 끝나기 전에는 되돌림을 보내지 않는다 — 늦게 도착한 앞 저장이 되돌림을 덮지 않게.
+    expect(savePolicyField).toHaveBeenCalledTimes(1);
+    finishFirst();
+    await Promise.all([first, second]);
+    expect(savePolicyField).toHaveBeenCalledTimes(2);
+    expect(savePolicyField.mock.calls[1]).toEqual(["pol-1", "계약정보_차수", JSON.stringify([{ id: T1, 금액: 100 }])]);
+  });
+
+  it("화면이 넘긴 「바뀌기 전 목록」과 같은 줄은 저장하지 않는다 — 앞서 다른 값을 저장했어도 옛 값으로 덮지 않는다(4회차 리뷰)", async () => {
+    const r = rowsWith({
+      "pol-1": { 계약정보_차수: [{ id: T1, 금액: 100 }] },
+      "pol-2": { 계약정보_차수: [{ id: T2, 금액: 2 }] },
+    });
+    const { tab } = renderTab(r, "contract");
+    const onSave = tab.onSave as (json: string, prev?: string) => void | Promise<void>;
+    const tiers = rawTiers(tab);
+    const pol1To200 = tiers.map((t) => (String(t.id).startsWith("gm0~") ? { ...t, 금액: 200 } : t));
+    await onSave(JSON.stringify(pol1To200), JSON.stringify(tiers));
+    // 하위 탭을 다시 열어 화면이 다시 읽기 전의 옛 값(줄 1 = 100)을 보여 주는 상태에서 줄 2 만 고친다.
+    const pol2Edited = tiers.map((t) => (String(t.id).startsWith("gm1~") ? { ...t, 금액: 9 } : t));
+    await onSave(JSON.stringify(pol2Edited), JSON.stringify(tiers));
+    expect(savePolicyField).toHaveBeenCalledTimes(2);
+    expect(savePolicyField.mock.calls[0]).toEqual(["pol-1", "계약정보_차수", JSON.stringify([{ id: T1, 금액: 200 }])]);
+    expect(savePolicyField.mock.calls[1]).toEqual(["pol-2", "계약정보_차수", JSON.stringify([{ id: T2, 금액: 9 }])]);
+  });
+
+  it("저장에 실패한 뒤 원래 값으로 되돌리면 되돌린 값을 보낸다(화면 기준 — 서버 값을 짐작하지 않는다)", async () => {
     savePolicyField.mockImplementationOnce(async () => {
       throw new Error("서버 오류");
     });
     const r = rowsWith({ "pol-1": { 계약정보_차수: [{ id: T1, 금액: 100 }] } });
     const { tab } = renderTab(r, "contract");
-    const onSave = tab.onSave as (json: string) => void | Promise<void>;
+    const onSave = tab.onSave as (json: string, prev?: string) => void | Promise<void>;
     const tiers = rawTiers(tab);
-    await onSave(JSON.stringify(tiers.map((t) => ({ ...t, 금액: 200 }))));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await onSave(JSON.stringify(tiers.map((t) => ({ ...t, 금액: 100 }))));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(savePolicyField).toHaveBeenCalledTimes(1);
+    const v100 = JSON.stringify(tiers);
+    const v200 = JSON.stringify(tiers.map((t) => ({ ...t, 금액: 200 })));
+    await onSave(v200, v100);
+    await onSave(v100, v200);
+    expect(savePolicyField).toHaveBeenCalledTimes(2);
+    expect(savePolicyField.mock.calls[1]).toEqual(["pol-1", "계약정보_차수", JSON.stringify([{ id: T1, 금액: 100 }])]);
   });
 
   it("바뀐 것이 없으면 아무 줄도 저장하지 않는다", async () => {
