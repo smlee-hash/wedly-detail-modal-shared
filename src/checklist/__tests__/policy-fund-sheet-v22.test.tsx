@@ -385,7 +385,7 @@ describe("PolicyFundSheetView (PDF v2.2 동일 7열 대출 표 + 2열 구역)", 
     });
   });
 
-  it("리뷰 회귀: loans에 when이 있더라도 행 입력 시 loan.has=yes 자동 맞춤 · 없음 선택 시 총 건수 잔상 제거", () => {
+  it("리뷰 회귀: loans에 when이 있는 구 스펙은 시트 대상에서 제외하고, v2.2 시트에서 없음 전환 시 총 건수 잔상을 비우고 행은 보존한다", () => {
     const specWithWhen: ChecklistSpec = {
       ...FULL_V22_SPEC,
       groups: FULL_V22_SPEC.groups.map((g) =>
@@ -397,39 +397,22 @@ describe("PolicyFundSheetView (PDF v2.2 동일 7열 대출 표 + 2열 구역)", 
             },
       ),
     };
-    let latest: ChecklistForm = formFromAnswers(specWithWhen, null);
-    function WhenHarness() {
-      const [form, setForm] = useState<ChecklistForm>(() => formFromAnswers(specWithWhen, null));
-      const ctx: QuestionCtx = {
-        spec: specWithWhen,
-        form,
-        busy: false,
-        styles: panelStyles("large"),
-        digitsOnly: true,
-        byField: {},
-        uid: "w",
-        edit: (_keys, fn) => {
-          setForm((prev) => {
-            const next = fn(prev);
-            latest = next;
-            return next;
-          });
-        },
-        resetErrs: vi.fn(),
-      };
-      return <PolicyFundSheetView spec={specWithWhen} form={form} ctx={ctx} />;
-    }
+    // 구조적 불변식: loans에 when이 있으면 PDF 시트 레이아웃으로 진입하지 않아 숨은 행 유실이 불가능하다.
+    expect(isPolicyFundSheetV22(specWithWhen)).toBe(false);
+
+    let latest: ChecklistForm = formFromAnswers(FULL_V22_SPEC, null);
     act(() => {
-      root.render(<WhenHarness />);
+      root.render(<Harness onChange={(f) => { latest = f; }} />);
     });
-    // 1번을 누르지 않고 바로 대출 1 은행명 입력 → loan.has 자동 yes로 보정되어 저장 시 행 유실 없음
+    // 1번을 누르지 않고 대출 1 은행명 입력 후 「있음」 클릭 → 토글 취소되지 않고 있음 + 대출 1행 모두 저장 유지
     setInput("대출 1 어디서 빌렸나요?", "우리은행");
-    const saved = answersFromForm(specWithWhen, latest);
-    expect(saved.ok).toBe(true);
-    if (saved.ok) {
-      expect(saved.answers.values["loan.has"]).toBe("yes");
-      expect(saved.answers.rows?.loans).toHaveLength(1);
-      expect(saved.answers.rows?.loans?.[0].lender).toBe("우리은행");
+    clickBtn("있음");
+    const savedYes = answersFromForm(FULL_V22_SPEC, latest);
+    expect(savedYes.ok).toBe(true);
+    if (savedYes.ok) {
+      expect(savedYes.answers.values["loan.has"]).toBe("yes");
+      expect(savedYes.answers.rows?.loans).toHaveLength(1);
+      expect(savedYes.answers.rows?.loans?.[0].lender).toBe("우리은행");
     }
     // 총 건수 입력 후 「없음」 클릭 → 표시값이 비워지고 저장값도 null 일치
     setInput("총 대출 건수 (선택)", "5");
@@ -439,8 +422,11 @@ describe("PolicyFundSheetView (PDF v2.2 동일 7열 대출 표 + 2열 구역)", 
       noBtn?.click();
     });
     expect(host.querySelector<HTMLInputElement>('input[aria-label="총 대출 건수 (선택)"]')?.value).toBe("");
-    const savedNo = answersFromForm(specWithWhen, latest);
+    const savedNo = answersFromForm(FULL_V22_SPEC, latest);
     expect(savedNo.ok).toBe(true);
-    if (savedNo.ok) expect(savedNo.answers.values["loan.count"]).toBeNull();
+    if (savedNo.ok) {
+      expect(savedNo.answers.values["loan.count"]).toBeNull();
+      expect(savedNo.answers.rows?.loans).toHaveLength(1);
+    }
   });
 });

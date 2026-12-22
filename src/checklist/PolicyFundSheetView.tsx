@@ -43,7 +43,7 @@ const PDF_NATURE_OPTIONS: readonly { value: string; label: string }[] = [
   { value: "card", label: "카드·할부" },
 ];
 
-/** 정책자금 v2.2 PDF 동일 시트 레이아웃 대상인지 판별한다. 기업인증·구버전(v1·v2)은 기존 화면을 유지한다. */
+/** 정책자금 v2.2 PDF 동일 시트 레이아웃 대상인지 판별한다. 기업인증·구버전(v1·v2)·loans에 when이 있는 구 스펙은 기존 화면을 유지한다. */
 export function isPolicyFundSheetV22(spec: ChecklistSpec): boolean {
   if (spec.kind !== "policy-fund" || spec.version !== "policy-fund-v2.2") return false;
   const loanGroup = spec.groups.find((g) => g.id === "loan");
@@ -51,7 +51,7 @@ export function isPolicyFundSheetV22(spec: ChecklistSpec): boolean {
   const matchGroup = spec.groups.find((g) => g.id === "matching");
   if (!loanGroup || !creditGroup || !matchGroup) return false;
   const loansQ = loanGroup.questions.find(isRowsQuestion);
-  return Boolean(loansQ && loansQ.list === "loans" && loansQ.fields.length >= 6);
+  return Boolean(loansQ && loansQ.list === "loans" && !loansQ.when && loansQ.fields.length >= 6);
 }
 
 /** PDF의 □ 체크박스와 동일한 모양의 접근성 토글 버튼. */
@@ -168,19 +168,9 @@ function LoanTableRow({
   const { busy, edit, resetErrs, byField } = ctx;
   const fieldById = new Map<string, ChecklistRowField>(q.fields.map((f) => [f.id, f]));
   const errOf = (fid: string) => byField[rowErrorKey(q, index, fid)];
-  const keysOf = (fid: string) => [rowErrorKey(q, index, fid), q.list, ...(q.when ? [q.when.cell] : [])];
+  const keysOf = (fid: string) => [rowErrorKey(q, index, fid), q.list];
   const editLoanRow = (fid: string, fn: (f: ChecklistForm) => ChecklistForm, how?: "pick") =>
-    edit(
-      keysOf(fid),
-      (f) => {
-        const next = fn(f);
-        if (q.when && next.values[q.when.cell] !== q.when.value) {
-          return { ...next, values: { ...next.values, [q.when.cell]: q.when.value } };
-        }
-        return next;
-      },
-      how,
-    );
+    edit(keysOf(fid), fn, how);
 
   const whoVal = line.who ?? "";
   const lenderVal = line.lender ?? "";
