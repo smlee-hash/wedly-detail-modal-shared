@@ -612,8 +612,8 @@ export function PolicyFundSheetView({ spec, form, ctx }: { spec: ChecklistSpec; 
 
           <div className="overflow-x-auto rounded-lg border border-wedly-bd">
             <table className="w-full min-w-[960px] border-collapse text-left">
-              <thead>
-                <tr className="bg-wedly-bg-blue/45 text-[12px] font-bold text-wedly-navy">
+              <thead className="text-wedly-tablehead">
+                <tr className="bg-wedly-bg-blue/45 font-bold text-wedly-navy">
                   <th className="w-[42px] px-1.5 py-2 text-center border-r border-wedly-bd/60">#</th>
                   <th className="w-[72px] px-2 py-2 border-r border-wedly-bd/60">명의</th>
                   <th className="min-w-[235px] px-2 py-2 border-r border-wedly-bd/60">어디서 빌렸나요? / 나라돈(해당 시)</th>
