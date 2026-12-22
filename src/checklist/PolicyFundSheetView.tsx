@@ -168,7 +168,19 @@ function LoanTableRow({
   const { busy, edit, resetErrs, byField } = ctx;
   const fieldById = new Map<string, ChecklistRowField>(q.fields.map((f) => [f.id, f]));
   const errOf = (fid: string) => byField[rowErrorKey(q, index, fid)];
-  const keysOf = (fid: string) => [rowErrorKey(q, index, fid), q.list];
+  const keysOf = (fid: string) => [rowErrorKey(q, index, fid), q.list, ...(q.when ? [q.when.cell] : [])];
+  const editLoanRow = (fid: string, fn: (f: ChecklistForm) => ChecklistForm, how?: "pick") =>
+    edit(
+      keysOf(fid),
+      (f) => {
+        const next = fn(f);
+        if (q.when && next.values[q.when.cell] !== q.when.value) {
+          return { ...next, values: { ...next.values, [q.when.cell]: q.when.value } };
+        }
+        return next;
+      },
+      how,
+    );
 
   const whoVal = line.who ?? "";
   const lenderVal = line.lender ?? "";
@@ -216,14 +228,14 @@ function LoanTableRow({
             label="대표"
             checked={whoVal === "owner"}
             disabled={busy}
-            onClick={() => edit(keysOf("who"), (f) => pickRowOption(f, q, index, "who", "owner"), "pick")}
+            onClick={() => editLoanRow("who", (f) => pickRowOption(f, q, index, "who", "owner"), "pick")}
           />
           <SheetCheck
             compact
             label="회사"
             checked={whoVal === "company"}
             disabled={busy}
-            onClick={() => edit(keysOf("who"), (f) => pickRowOption(f, q, index, "who", "company"), "pick")}
+            onClick={() => editLoanRow("who", (f) => pickRowOption(f, q, index, "who", "company"), "pick")}
           />
         </div>
         <FieldError id={`${ctx.uid}-${index}-who-err`} text={errOf("who")} className="mt-1 text-[11px] text-wedly-red-ink" />
@@ -242,7 +254,7 @@ function LoanTableRow({
           disabled={busy}
           onChange={(e) => {
             const v = e.target.value;
-            edit(keysOf("lender"), (f) => setRowText(f, q, index, "lender", v));
+            editLoanRow("lender", (f) => setRowText(f, q, index, "lender", v));
           }}
           className={[
             "w-full h-7 rounded border bg-white px-2 text-[12px] text-wedly-t1 placeholder:text-wedly-muted transition-colors disabled:bg-wedly-bg-gray/40",
@@ -258,7 +270,7 @@ function LoanTableRow({
               label={ag.label}
               checked={agencyVal === ag.value}
               disabled={busy}
-              onClick={() => edit(keysOf("agency"), (f) => pickRowOption(f, q, index, "agency", ag.value), "pick")}
+              onClick={() => editLoanRow("agency", (f) => pickRowOption(f, q, index, "agency", ag.value), "pick")}
             />
           ))}
           {agencyVal === "other" && (
@@ -267,7 +279,7 @@ function LoanTableRow({
               label="그 밖"
               checked
               disabled={busy}
-              onClick={() => edit(keysOf("agency"), (f) => pickRowOption(f, q, index, "agency", "other"), "pick")}
+              onClick={() => editLoanRow("agency", (f) => pickRowOption(f, q, index, "agency", "other"), "pick")}
             />
           )}
         </div>
@@ -285,7 +297,7 @@ function LoanTableRow({
             bad={!!errOf("borrowedAt")}
             ariaLabel={`${label} 대출 년도`}
             placeholder="2024"
-            onText={(v) => edit(keysOf("borrowedAt"), (f) => setRowText(f, q, index, "borrowedAt", joinMonth(v, month)))}
+            onText={(v) => editLoanRow("borrowedAt", (f) => setRowText(f, q, index, "borrowedAt", joinMonth(v, month)))}
           />
           <span className="text-[12px] text-wedly-t3 font-semibold">.</span>
           <SheetNumInput
@@ -296,7 +308,7 @@ function LoanTableRow({
             bad={!!errOf("borrowedAt")}
             ariaLabel={`${label} 대출 월`}
             placeholder="05"
-            onText={(v) => edit(keysOf("borrowedAt"), (f) => setRowText(f, q, index, "borrowedAt", joinMonth(year, v)))}
+            onText={(v) => editLoanRow("borrowedAt", (f) => setRowText(f, q, index, "borrowedAt", joinMonth(year, v)))}
           />
         </div>
         <FieldError id={`${ctx.uid}-${index}-at-err`} text={errOf("borrowedAt")} className="mt-1 text-[11px] text-wedly-red-ink" />
@@ -314,7 +326,7 @@ function LoanTableRow({
               disabled={busy}
               bad={!!errOf("borrowed")}
               ariaLabel={`${label} 최초 빌린 금액(만원)`}
-              onText={(v) => edit(keysOf("borrowed"), (f) => setRowText(f, q, index, "borrowed", v))}
+              onText={(v) => editLoanRow("borrowed", (f) => setRowText(f, q, index, "borrowed", v))}
             />
             <span className="text-[11px] text-wedly-t2 shrink-0">만원</span>
             <SheetCheck
@@ -322,7 +334,7 @@ function LoanTableRow({
               label="모름"
               checked={borrowedUnknown}
               disabled={busy}
-              onClick={() => edit(keysOf("borrowed"), (f) => pickRowOption(f, q, index, "borrowed", "unknown"), "pick")}
+              onClick={() => editLoanRow("borrowed", (f) => pickRowOption(f, q, index, "borrowed", "unknown"), "pick")}
             />
           </div>
           <div className="flex items-center gap-1 flex-wrap">
@@ -334,7 +346,7 @@ function LoanTableRow({
               disabled={busy}
               bad={!!errOf("left")}
               ariaLabel={`${label} 지금 남은 금액(만원)`}
-              onText={(v) => edit(keysOf("left"), (f) => setRowText(f, q, index, "left", v))}
+              onText={(v) => editLoanRow("left", (f) => setRowText(f, q, index, "left", v))}
             />
             <span className="text-[11px] text-wedly-t2 shrink-0">만</span>
             <SheetCheck
@@ -342,14 +354,14 @@ function LoanTableRow({
               label="그대로"
               checked={leftSame}
               disabled={busy}
-              onClick={() => edit(keysOf("left"), (f) => pickRowOption(f, q, index, "left", "same"), "pick")}
+              onClick={() => editLoanRow("left", (f) => pickRowOption(f, q, index, "left", "same"), "pick")}
             />
             <SheetCheck
               compact
               label="모름"
               checked={leftUnknown}
               disabled={busy}
-              onClick={() => edit(keysOf("left"), (f) => pickRowOption(f, q, index, "left", "unknown"), "pick")}
+              onClick={() => editLoanRow("left", (f) => pickRowOption(f, q, index, "left", "unknown"), "pick")}
             />
           </div>
         </div>
@@ -366,7 +378,7 @@ function LoanTableRow({
               label={opt.label}
               checked={natureSelected.has(opt.value)}
               disabled={busy}
-              onClick={() => edit(keysOf("nature"), (f) => toggleRowMany(f, q, index, "nature", opt.value), "pick")}
+              onClick={() => editLoanRow("nature", (f) => toggleRowMany(f, q, index, "nature", opt.value), "pick")}
             />
           ))}
         </div>
@@ -377,7 +389,7 @@ function LoanTableRow({
               label="모름"
               checked={natureSelected.has("unknown")}
               disabled={busy}
-              onClick={() => edit(keysOf("nature"), (f) => toggleRowMany(f, q, index, "nature", "unknown"), "pick")}
+              onClick={() => editLoanRow("nature", (f) => toggleRowMany(f, q, index, "nature", "unknown"), "pick")}
             />
           </div>
         )}
@@ -392,7 +404,7 @@ function LoanTableRow({
             label="7% 이상"
             checked={rateVal === "gte7"}
             disabled={busy}
-            onClick={() => edit(keysOf("rate7"), (f) => pickRowOption(f, q, index, "rate7", "gte7"), "pick")}
+            onClick={() => editLoanRow("rate7", (f) => pickRowOption(f, q, index, "rate7", "gte7"), "pick")}
           />
           <div className="flex items-center gap-1">
             <SheetCheck
@@ -400,14 +412,14 @@ function LoanTableRow({
               label="미만"
               checked={rateVal === "lt7"}
               disabled={busy}
-              onClick={() => edit(keysOf("rate7"), (f) => pickRowOption(f, q, index, "rate7", "lt7"), "pick")}
+              onClick={() => editLoanRow("rate7", (f) => pickRowOption(f, q, index, "rate7", "lt7"), "pick")}
             />
             <SheetCheck
               compact
               label="모름"
               checked={rateVal === "unknown"}
               disabled={busy}
-              onClick={() => edit(keysOf("rate7"), (f) => pickRowOption(f, q, index, "rate7", "unknown"), "pick")}
+              onClick={() => editLoanRow("rate7", (f) => pickRowOption(f, q, index, "rate7", "unknown"), "pick")}
             />
           </div>
         </div>
@@ -519,14 +531,17 @@ export function PolicyFundSheetView({ spec, form, ctx }: { spec: ChecklistSpec; 
     const tr = lastRowRef.current;
     if (!tr) return;
     tr.scrollIntoView?.({ block: "nearest" });
-    const firstInput = tr.querySelector<HTMLElement>("input, button");
+    // 첫 열(# · 지우기 버튼)은 건너뛰고 바로 입력 칸(어디서 빌렸나요?)에 초점을 맞춘다.
+    const firstInput =
+      tr.querySelector<HTMLElement>("td:nth-child(3) input") ?? tr.querySelector<HTMLElement>("td:nth-child(2) button");
     firstInput?.focus?.();
   }, [lines.length]);
 
   const canAdd = lines.length < (loansQ.maxRows ?? 50);
   const addText = ["+", loansQ.addLabel ?? "대출 추가"].filter(Boolean).join(" ");
   const loanCountCell = loanCountQ?.cells[0] ?? "loan.count";
-  const loanCountText = form.intText[loanCountCell] ?? "";
+  const loanCountShown = !loanCountQ?.when || form.values[loanCountQ.when.cell] === loanCountQ.when.value;
+  const loanCountText = loanCountShown ? (form.intText[loanCountCell] ?? "") : "";
   const hasLoanOpts = hasLoanQ?.options ?? [];
   const loansListErr = byField[loansQ.list];
 

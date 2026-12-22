@@ -300,12 +300,12 @@ export function ChecklistDialog({ p, spec, form }: { p: PanelController; spec: C
         onClick={(e) => e.stopPropagation()}
         className={
           sheetV22
-            ? "bg-white rounded-2xl shadow-xl border border-wedly-bd w-[min(96vw,1160px)] max-h-[92vh] flex flex-col overflow-hidden outline-none break-keep [overflow-wrap:anywhere]"
+            ? "bg-white rounded-2xl shadow-xl border border-wedly-bd w-[min(96vw,1160px)] max-h-[92dvh] flex flex-col overflow-hidden outline-none break-keep [overflow-wrap:anywhere]"
             : styles.dialog
         }
       >
         <div className={styles.head}>
-          <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+          <div className={sheetV22 ? "flex items-center gap-2.5 min-w-0 flex-wrap" : "flex items-center gap-2.5 min-w-0"}>
             {/* 제목 층(section)은 h2 에 그대로 적는다 — 앱의 글자 층 검사가 이 파일만 읽는다. 큰 창의 17px 은 안쪽 글이 정한다. */}
             <h2 id={p.titleId} className="m-0 text-wedly-section font-semibold text-wedly-t1 shrink-0">
               <span className={styles.title}>{config.title}</span>
