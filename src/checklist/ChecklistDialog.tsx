@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import type { ChecklistSpec } from "./types";
 import { ChecklistQuestionBlock } from "./ChecklistQuestionBody";
 import { FieldError, type QuestionCtx } from "./ChecklistRows";
+import { PolicyFundSheetView, isPolicyFundSheetV22 } from "./PolicyFundSheetView";
 import { todayKst, type ChecklistForm } from "./form-state";
 import { isQuestionShown } from "./rows";
 import type { PanelController } from "./use-checklist-panel";
@@ -118,14 +119,16 @@ function Toolbar({ p }: { p: PanelController }) {
   );
 }
 
-function HeaderFields({ p, spec, form }: { p: PanelController; spec: ChecklistSpec; form: ChecklistForm }) {
+function HeaderFields({ p, spec, form, compact = false }: { p: PanelController; spec: ChecklistSpec; form: ChecklistForm; compact?: boolean }) {
   const { styles, uid, errs, busy, edit } = p;
   if (spec.header.length === 0) return null;
   return (
     <div
       className={
-        styles.headGrid ??
-        (spec.header.length > 2 ? "grid gap-3 grid-cols-1 sm:grid-cols-2 md:grid-cols-4 min-w-0" : "grid gap-3 grid-cols-1 sm:grid-cols-2 min-w-0")
+        compact
+          ? "grid gap-2.5 grid-cols-2 md:grid-cols-4 min-w-0"
+          : (styles.headGrid ??
+            (spec.header.length > 2 ? "grid gap-3 grid-cols-1 sm:grid-cols-2 md:grid-cols-4 min-w-0" : "grid gap-3 grid-cols-1 sm:grid-cols-2 min-w-0"))
       }
     >
       {spec.header.map((head) => {
@@ -133,10 +136,12 @@ function HeaderFields({ p, spec, form }: { p: PanelController; spec: ChecklistSp
         const inputId = `${uid}-${id}`;
         const errId = `${inputId}-err`;
         const bad = !!errs.byField[id];
-        const cls = `${styles.input} ${bad ? styles.inputBad : styles.inputOk} w-full min-w-0`;
+        const cls = compact
+          ? `h-9 rounded-lg border bg-white px-2.5 text-[13px] text-wedly-t1 w-full min-w-0 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-wedly-accent focus-visible:outline-offset-1 disabled:bg-wedly-bg-gray/40 ${bad ? "border-wedly-red" : "border-wedly-bd hover:border-wedly-bd-blue"}`
+          : `${styles.input} ${bad ? styles.inputBad : styles.inputOk} w-full min-w-0`;
         return (
-          <div key={id} className={styles.headField}>
-            <label htmlFor={inputId} className={styles.label}>
+          <div key={id} className={compact ? "grid gap-1 min-w-0 content-start" : styles.headField}>
+            <label htmlFor={inputId} className={compact ? "text-[12px] font-semibold text-wedly-t2" : styles.label}>
               {head.label}
             </label>
             {id === "checkedAt" ? (
@@ -270,6 +275,20 @@ function Footer({ p }: { p: PanelController }) {
 export function ChecklistDialog({ p, spec, form }: { p: PanelController; spec: ChecklistSpec; form: ChecklistForm }) {
   const { styles, config, companyName } = p;
   if (typeof document === "undefined") return null;
+  const sheetV22 = isPolicyFundSheetV22(spec);
+  const sheetCtx: QuestionCtx | null = sheetV22
+    ? {
+        spec,
+        form,
+        busy: p.busy !== null,
+        styles,
+        digitsOnly: p.digitsOnly,
+        byField: p.errs.byField,
+        uid: p.uid,
+        edit: p.edit,
+        resetErrs: p.resetErrs,
+      }
+    : null;
   return createPortal(
     <div className={styles.overlay} onClick={p.onBackdrop}>
       <div
@@ -279,15 +298,20 @@ export function ChecklistDialog({ p, spec, form }: { p: PanelController; spec: C
         aria-labelledby={p.titleId}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className={styles.dialog}
+        className={
+          sheetV22
+            ? "bg-white rounded-2xl shadow-xl border border-wedly-bd w-[min(96vw,1160px)] max-h-[92dvh] flex flex-col overflow-hidden outline-none break-keep [overflow-wrap:anywhere]"
+            : styles.dialog
+        }
       >
         <div className={styles.head}>
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className={sheetV22 ? "flex items-center gap-2.5 min-w-0 flex-wrap" : "flex items-center gap-2.5 min-w-0"}>
             {/* 제목 층(section)은 h2 에 그대로 적는다 — 앱의 글자 층 검사가 이 파일만 읽는다. 큰 창의 17px 은 안쪽 글이 정한다. */}
             <h2 id={p.titleId} className="m-0 text-wedly-section font-semibold text-wedly-t1 shrink-0">
               <span className={styles.title}>{config.title}</span>
             </h2>
             {companyName && <span className={styles.company}>{companyName}</span>}
+            {sheetV22 && <span className="text-[12px] text-wedly-t3 hidden sm:inline">기대출 · 금리 · 신용 · 맞춤 자금 매칭 확인용</span>}
           </div>
           <button
             type="button"
@@ -299,12 +323,12 @@ export function ChecklistDialog({ p, spec, form }: { p: PanelController; spec: C
           </button>
         </div>
         <Toolbar p={p} />
-        <div id={p.bodyId} className={styles.body}>
+        <div id={p.bodyId} className={sheetV22 ? "flex-1 overflow-y-auto px-5 py-3.5 max-[681px]:p-3 grid gap-3.5 min-w-0 content-start auto-rows-max" : styles.body}>
           {p.reportNote && (
             <p className="m-0 rounded-lg px-3 py-2 text-[13px] sm:text-[12px] whitespace-pre-line bg-wedly-bg-red text-wedly-red-ink">{p.reportNote}</p>
           )}
-          <HeaderFields p={p} spec={spec} form={form} />
-          <Groups p={p} spec={spec} form={form} />
+          <HeaderFields p={p} spec={spec} form={form} compact={sheetV22} />
+          {sheetV22 && sheetCtx ? <PolicyFundSheetView spec={spec} form={form} ctx={sheetCtx} /> : <Groups p={p} spec={spec} form={form} />}
         </div>
         <Footer p={p} />
       </div>
