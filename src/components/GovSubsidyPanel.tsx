@@ -470,11 +470,13 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       for (const key of TIER_KEYS) {
         // 어느 줄에도 저장된 값이 아예 없으면(계약 줄 0건 포함) null — 정산 탭이 「처음 쓰는 회사」로
         // 빈 차수 1개를 띄운다. 분명한 `[]`(지운 뒤)만 빈 목록으로 남는다. (parseTiersKeepEmpty)
+        // 환불만은 저장된 적이 없어도 빈 목록이다 — 환불이 없는 회사에 빈 「1차 환불」 카드를 세우지 않는다
+        // (ERP 환불정보 「0개 차수」와 같게. ERP 도 첫 입력 칸은 계약·정산에만 띄운다).
         const neverSaved = src.every(({ row }) => {
           const v = row[key];
           return v === null || v === undefined || (typeof v === "string" && v.trim() === "");
         });
-        out[key] = neverSaved ? null : JSON.stringify(mergeTiersAcrossRows(src, key).tiers);
+        out[key] = neverSaved && key !== "환불정보_차수" ? null : JSON.stringify(mergeTiersAcrossRows(src, key).tiers);
       }
       return out;
       // eslint-disable-next-line react-hooks/exhaustive-deps

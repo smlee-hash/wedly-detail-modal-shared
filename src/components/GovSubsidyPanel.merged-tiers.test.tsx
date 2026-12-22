@@ -336,4 +336,19 @@ describe("차수 합치기 — 저장은 원래 줄로 되돌린다", () => {
     const cleared = renderTab(rowsWith({ "pol-1": { 계약정보_차수: [] }, "pol-2": {} }), "contract");
     expect(rawTiers(cleared.tab)).toEqual([]);
   });
+
+  it("환불은 한 번도 저장하지 않았으면 빈 1차 카드 없이 빈 목록이다 — ERP 환불정보 「0개 차수」와 같다", async () => {
+    // 계약·정산은 ERP 도 첫 입력 칸을 띄우므로 null 그대로, 환불만 빈 목록이다.
+    const rs = rowsWith({ "pol-1": { 환불정보_차수: null }, "pol-2": { 환불정보_차수: "  " } });
+    expect(renderTab(rs, "contract").tab.rawValue ?? null).toBeNull();
+    expect(renderTab(rs, "settlement").tab.rawValue ?? null).toBeNull();
+    expect(rawTiers(renderTab(rowsWith({}), "refund").tab)).toEqual([]);
+
+    const { tab } = renderTab(rs, "refund");
+    expect(rawTiers(tab)).toEqual([]);
+    // 「+ 1차 환불 추가」로 만든 첫 환불은 대표 줄에만 저장된다.
+    await (tab.onSave as (json: string, previousJson?: string) => void | Promise<void>)(JSON.stringify([{ id: "tier-new-1", 환불금액: 5 }]), "[]");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(savePolicyField.mock.calls).toEqual([["pol-1", "환불정보_차수", JSON.stringify([{ id: "tier-new-1", 환불금액: 5 }])]]);
+  });
 });
