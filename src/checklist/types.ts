@@ -48,6 +48,8 @@ export type ChecklistQuestion = {
   no: number;
   say: string;
   bold: string[];
+  /** 정책자금만 — say 의 끝부분과 같은 글. 화면은 이 부분만 회색 보통 굵기로 그린다. */
+  sayMuted?: string;
   type: ChecklistQuestionType;
   cells: string[];
   options?: ChecklistOption[];

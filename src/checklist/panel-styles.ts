@@ -48,6 +48,8 @@ export type PanelStyles = {
   /** 이어지는 여러 개 고르기 — 작은 질문 글과 체크 칸을 묶는 상자, 그 글. */
   followMany: string;
   followSay: string;
+  /** 이어지는 여러 줄 위에서 언제·무엇을 적는지 알리는 파란 글. */
+  followGuide: string;
   err: string;
   chips: string;
   /** 질문 맨 위 단계의 예·아니오 단추 줄 — 큰 창은 단추 최소 폭을 두고 좁은 화면에서 두 칸 격자가 된다. */
@@ -142,6 +144,7 @@ const NORMAL: PanelStyles = {
   follow: "grid gap-2 min-w-0 auto-rows-max",
   followMany: "grid gap-2 min-w-0 auto-rows-max",
   followSay: "m-0 text-[14px] sm:text-[13px] font-medium text-wedly-t1 leading-snug",
+  followGuide: "m-0 text-[14px] sm:text-[13px] font-medium text-wedly-accent-ink leading-snug",
   err: "mt-1 text-[12px] sm:text-[11px] text-wedly-red-ink",
   chips: "flex flex-wrap gap-1.5",
   qChips: "flex flex-wrap gap-1.5",
@@ -212,6 +215,7 @@ const LARGE: PanelStyles = {
   follow: "grid gap-3.5 min-w-0 auto-rows-max",
   followMany: "grid gap-2 min-w-0 auto-rows-max",
   followSay: "m-0 text-wedly-section leading-[1.45] font-semibold text-wedly-t1",
+  followGuide: "m-0 text-wedly-section leading-[1.45] font-semibold text-wedly-accent-ink",
   err: "text-wedly-sub leading-[1.45] text-wedly-red-ink",
   chips: "flex flex-wrap gap-2",
   qChips: "flex flex-wrap gap-2 max-[681px]:grid max-[681px]:grid-cols-2 [&>button]:min-w-[92px]",

@@ -136,6 +136,7 @@ function isQuestion(v: unknown, cellIds: ReadonlySet<string>, rules: KindRules):
   if (typeof v.no !== "number" || !Number.isInteger(v.no) || v.no < 1) return false;
   if (!isText(v.say)) return false;
   if (!Array.isArray(v.bold) || !v.bold.every((b) => typeof b === "string")) return false;
+  if (v.sayMuted !== undefined && !(rules.policy && typeof v.sayMuted === "string")) return false;
   if (v.when !== undefined && !isWhen(v.when, cellIds, rules)) return false;
   // 다른 답을 지우지 않는 켜기는 정책자금의 여러 개 고르기에만 있다.
   if (v.keepOthers !== undefined && !(rules.policy && v.type === "many" && typeof v.keepOthers === "boolean")) return false;
