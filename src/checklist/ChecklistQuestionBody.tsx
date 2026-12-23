@@ -22,8 +22,10 @@ import {
 } from "./form-state";
 import { FREE_TEXT_MAX, isRowsQuestion } from "./rows";
 
-function QuestionSay({ say, bold }: { say: string; bold: readonly string[] }) {
-  const segs = splitBoldSegments(say, bold);
+/** muted 는 say 의 끝부분과 같을 때만 회색으로 그린다 — 읽히는 글은 say 그대로다. */
+function QuestionSay({ say, bold, muted }: { say: string; bold: readonly string[]; muted?: string }) {
+  const tail = muted && say.endsWith(muted) ? muted : "";
+  const segs = splitBoldSegments(tail ? say.slice(0, -tail.length) : say, bold);
   return (
     <>
       {segs.map((s, i) =>
@@ -35,6 +37,7 @@ function QuestionSay({ say, bold }: { say: string; bold: readonly string[] }) {
           <span key={i}>{s.text}</span>
         ),
       )}
+      {tail && <span className="text-wedly-section font-medium text-wedly-muted">{tail}</span>}
     </>
   );
 }
@@ -252,34 +255,30 @@ function QuestionAnswer({ q, ctx, errId, bad }: { q: ChecklistQuestion; ctx: Que
   return null;
 }
 
+/** 「있음」이면 … — 앞 질문의 어떤 답일 때 적는 줄인지 그 선택지 글로 알린다. 맞는 선택지가 없으면 질문 글만. */
+function guideText(q: ChecklistQuestion, parent: ChecklistQuestion): string {
+  const when = q.when;
+  const answer = when && parent.options?.find((o) => o.set[when.cell] === when.value);
+  return answer ? `「${answer.label}」이면 ${q.say}` : q.say;
+}
+
 /**
- * 이어지는 질문(when) — 번호 없이 답 칸과 오류만. 접근성 이름은 늘 그 질문의 글이다.
- * 여러 개 고르기는 작은 질문 글을 체크 칸 위에 보이고, 여러 줄은 카드가 스스로 설명하므로 글을 보이지 않는다.
+ * 이어지는 질문(when) — 번호 없이 답 칸 위에 그 질문의 글을 보이고, 접근성 이름도 그 글이다.
+ * 여러 줄은 앞 질문의 답까지 붙인 파란 안내 글, 그 밖은 작은 질문 글이다.
  */
-function FollowUp({ q, ctx }: { q: ChecklistQuestion; ctx: QuestionCtx }) {
+function FollowUp({ q, parent, ctx }: { q: ChecklistQuestion; parent: ChecklistQuestion; ctx: QuestionCtx }) {
   const { styles } = ctx;
   const errId = `${ctx.uid}-${q.id}-err`;
   const sayId = `${ctx.uid}-${q.id}-say`;
   const errText = questionError(q, ctx.byField);
-  const body = (
-    <>
+  const rows = isRowsQuestion(q);
+  return (
+    <div role="group" aria-labelledby={sayId} className={rows ? styles.follow : styles.followMany}>
+      <p id={sayId} className={rows ? styles.followGuide : styles.followSay}>
+        {rows ? guideText(q, parent) : q.say}
+      </p>
       <QuestionAnswer q={q} ctx={ctx} errId={errId} bad={!!errText} />
       <FieldError id={errId} text={errText} className={styles.err} />
-    </>
-  );
-  if (q.type !== "many") {
-    return (
-      <div role="group" aria-label={q.say} className={styles.follow}>
-        {body}
-      </div>
-    );
-  }
-  return (
-    <div role="group" aria-labelledby={sayId} className={styles.followMany}>
-      <p id={sayId} className={styles.followSay}>
-        {q.say}
-      </p>
-      {body}
     </div>
   );
 }
@@ -300,13 +299,13 @@ export function ChecklistQuestionBlock({ q, ctx, followUps = [] }: { q: Checklis
     <div className={inline ? `${styles.qTitle} ${styles.qLineTitle}` : styles.qTitle}>
       <span className={styles.qNo}>{q.no}</span>
       <p id={sayId} className={styles.qSay}>
-        <QuestionSay say={q.say} bold={q.bold ?? []} />
+        <QuestionSay say={q.say} bold={q.bold ?? []} muted={q.sayMuted} />
       </p>
     </div>
   );
   const answer = <QuestionAnswer q={q} ctx={ctx} errId={errId} bad={!!errText} />;
   const error = <FieldError id={errId} text={errText} className={styles.err} />;
-  const follows = followUps.map((w) => <FollowUp key={w.id} q={w} ctx={ctx} />);
+  const follows = followUps.map((w) => <FollowUp key={w.id} q={w} parent={q} ctx={ctx} />);
   if (!inline) {
     return (
       <div role="group" aria-labelledby={sayId} className={styles.question}>
