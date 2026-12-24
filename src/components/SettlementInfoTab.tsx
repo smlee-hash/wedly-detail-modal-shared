@@ -61,7 +61,7 @@ import { applyFeeInputEdit, feeFieldHint, feeMismatchDiff, feeMismatchMessage, i
 import { appendFieldOption, setFieldOptionColorDef } from "./field-option-append";
 import { splitHiddenFields, mergeHiddenFields, hiddenFieldConflictKind } from "./hidden-fields-merge";
 import { FeeBasisNote, feeBasisNoteOf, type FeeBasisNoteResult } from "./fee-basis-display";
-import { splitVatLabel } from "./vat-label";
+import { splitVatLabel, type VatTag } from "./vat-label";
 import {
   CONTRACT_AMOUNT_TIER_KEY,
   CONTRACT_VAT_TIER_DESC,
@@ -230,6 +230,19 @@ function getReversedFeeRate(
   return { ok: true, rate: 1 - ratio, ratio, ...base, reason: "" };
 }
 
+/** 합계 카드 제목 — 끝의 부가세 표기만 차수 카드처럼 작은 회색으로 보인다(42a7 12/23 이아영). 표기가 없으면 저장된 제목 그대로. */
+function renderScoreCardTitle(label: string): ReactNode {
+  if (!label) return "(이름 없음)";
+  const { name, vatTag } = splitVatLabel(label);
+  if (!vatTag) return label;
+  return (
+    <>
+      {name}
+      <span className="ml-1 text-[9px] font-medium text-wedly-muted">{vatTag}</span>
+    </>
+  );
+}
+
 export default function SettlementInfoTab({
   rawValue,
   row,
@@ -295,6 +308,9 @@ export default function SettlementInfoTab({
   tierNotice,
   readOnlyFieldKeys,
   showContractVatIncluded = false,
+  // 이름에 부가세 표기가 없는 칸에 화면 표기만 붙인다 — 키가 있는 칸의 이름 옆에 작은 회색 「(VAT 제외)」 등.
+  //   저장된 칸 이름·값은 그대로이고, 넘기지 않으면(다른 앱) 한 톨도 안 바뀐다. 어느 칸인지는 앱이 정한다(42a7).
+  vatTagByKey,
 }: {
   rawValue: unknown;
   row?: RowData | null;
@@ -391,8 +407,10 @@ export default function SettlementInfoTab({
   tierNotice?: (tier: TierData, index: number) => string | null;
   /** 이 앱에서 읽기만 되는 차수 칸의 키(예: 하이브의 수수료 3칸). 카드 전체는 그대로 편집 가능하고 이 칸들만 잠근다. */
   readOnlyFieldKeys?: readonly string[];
-  /** 정부지원금 계약정보 차수 카드에서 「계약금(부가세 포함)」(계약금 × 1.1, 저장 안 함)을 표시할지(NO.625). */
+  /** 정부지원금 계약정보 차수 카드에서 「계약금(VAT 포함)」(계약금 × 1.1, 저장 안 함)을 표시할지(NO.625). */
   showContractVatIncluded?: boolean;
+  /** 칸 키 → 화면에만 붙일 부가세 표기(42a7). 저장 이름·값은 그대로다. 이름에 이미 표기가 있으면 이름 쪽이 먼저다. */
+  vatTagByKey?: Readonly<Record<string, VatTag>>;
 }) {
   const readOnly = readOnlyProp || saveInProgress;
   // 현재 경로에서 한 번이라도 성공한 칸 정의만 저장에 쓴다. 같은 경로의 갱신 실패는 기존 정의를 유지한다.
@@ -1889,7 +1907,7 @@ export default function SettlementInfoTab({
             const excluded = typeof value === "number" || isCheckTierBlock(value) ? checkTiersIn(card, activeSubFilter).tiers.size : 0;
             return (
               <div key={card.id} className={`rounded-xl ${colors.bg} px-3 py-2.5`}>
-                <p className={`text-[10px] font-bold ${colors.labelText}`}>{card.label || "(이름 없음)"}</p>
+                <p className={`text-[10px] font-bold ${colors.labelText}`}>{renderScoreCardTitle(card.label)}</p>
                 <p className={`text-[16px] font-black ${colors.valueText} tabular-nums mt-0.5`} title={feeUnresolvedMessage(value)}>
                   {typeof value !== "number" || empty ? "-" : (
                     <>
@@ -1931,7 +1949,7 @@ export default function SettlementInfoTab({
                       const excluded = typeof value === "number" || isCheckTierBlock(value) ? checkTiersIn(card, sub.id).tiers.size : 0;
                       return (
                         <div key={card.id} className={`rounded-lg ${colors.bg} px-2 py-1.5`}>
-                          <p className={`text-[10px] font-medium ${colors.labelText}`}>{card.label || "(이름 없음)"}</p>
+                          <p className={`text-[10px] font-medium ${colors.labelText}`}>{renderScoreCardTitle(card.label)}</p>
                           <p className={`text-[13px] font-bold ${colors.valueText} tabular-nums`} title={feeUnresolvedMessage(value)}>
                             {typeof value !== "number" || empty ? "-" : (
                               <>
@@ -1987,7 +2005,7 @@ export default function SettlementInfoTab({
                   {/* 미리보기 + 기본 정보 */}
                   <div className="flex flex-col sm:flex-row sm:items-center gap-3">
                     <div className={`rounded-lg ${colors.bg} px-3 py-2 sm:min-w-[120px]`}>
-                      <p className={`text-[9px] font-bold ${colors.labelText}`}>{card.label || "(이름 없음)"}</p>
+                      <p className={`text-[9px] font-bold ${colors.labelText}`}>{renderScoreCardTitle(card.label)}</p>
                       <p className={`text-[14px] font-black ${colors.valueText} tabular-nums`}>
                         {typeof value !== "number" || cardIsEmpty(card) ? "-" : `${fmtCurrency(value) || "0"}원`}
                       </p>
@@ -2451,6 +2469,7 @@ export default function SettlementInfoTab({
             fieldsLoading={fieldsLoading}
             fieldsLoadFailed={fieldsLoadFailed}
             showContractVatIncluded={showContractVatIncluded}
+            vatTagByKey={vatTagByKey}
           />
         );
 
@@ -3241,7 +3260,7 @@ function groupFieldsByRowLayout<T>(items: T[], rowLayout: number[]): { cols: 1 |
 
 function TierCard({
   tier, fields, index, canRemove, readOnly, autoFeeKey, autoRevenueVatKey, autoRevenueNetKey, successKey, onChange, onLabelChange, onRemove,
-  tierSuffix, onTierSuffixChange, rowLayout = [], conditionValues, feeContext = LEGACY_FEE_CONTEXT, allowOverride = false, onOverrideChange, renderTierBadge, unsavedDraft = false, tierIdDuplicated, onAddFieldOption, onSetFieldOptionColor, colorFamilies, savedBasisVersion, multiPersonSelectKeys, notice = null, readOnlyFieldKeys, fieldsLoading = false, fieldsLoadFailed = false, showContractVatIncluded = false,
+  tierSuffix, onTierSuffixChange, rowLayout = [], conditionValues, feeContext = LEGACY_FEE_CONTEXT, allowOverride = false, onOverrideChange, renderTierBadge, unsavedDraft = false, tierIdDuplicated, onAddFieldOption, onSetFieldOptionColor, colorFamilies, savedBasisVersion, multiPersonSelectKeys, notice = null, readOnlyFieldKeys, fieldsLoading = false, fieldsLoadFailed = false, showContractVatIncluded = false, vatTagByKey,
 }: {
   tier: TierData;
   fields: FieldDef[];
@@ -3289,8 +3308,10 @@ function TierCard({
   fieldsLoading?: boolean;
   /** 칸 정의를 아직 한 번도 못 불러왔고 요청이 실패했는가. */
   fieldsLoadFailed?: boolean;
-  /** 계약금 바로 뒤에 「계약금(부가세 포함)」(계약금 × 1.1, 표시 전용)을 보일지. */
+  /** 계약금 바로 뒤에 「계약금(VAT 포함)」(계약금 × 1.1, 표시 전용)을 보일지. */
   showContractVatIncluded?: boolean;
+  /** 칸 키 → 화면에만 붙일 부가세 표기 — SettlementInfoTab 의 같은 이름 prop. */
+  vatTagByKey?: Readonly<Record<string, VatTag>>;
 }) {
   const [open, setOpen] = useState(true);
   // 수수료·부가세·총 수수료 입력 칸이 있는 카드 — 출처 표시와 합계 불일치 경고를 보인다.
@@ -3481,6 +3502,7 @@ function TierCard({
                     <FieldRow
                       key={JSON.stringify([tier.id, f.key, f.type, f.formulaResult])}
                       label={f.label}
+                      vatTagFallback={vatTagByKey?.[f.key]}
                       multiPerson={!!multiPersonSelectKeys?.includes(f.key)}
                       description={(f as { description?: string }).description}
                       type={f.type}
@@ -3825,9 +3847,11 @@ function openDatePickerOnMount(el: HTMLInputElement | null) {
 }
 
 function FieldRow({
-  label, description, multiPerson: multiPersonField = false, type, value, dateValue, onChange, readOnly = false, isAuto = false, formulaResult, options, optionColors, lockedNote, onAddFieldOption, onSetFieldOptionColor, colorFamilies, overridden = false, formulaValue = null, canOverride = false, onOverrideChange, unresolvedReason, guardUnchanged = false, savedBasisVersion, feeNote, sourceManual = false, sourceHint,
+  label, description, multiPerson: multiPersonField = false, type, value, dateValue, onChange, readOnly = false, isAuto = false, formulaResult, options, optionColors, lockedNote, onAddFieldOption, onSetFieldOptionColor, colorFamilies, overridden = false, formulaValue = null, canOverride = false, onOverrideChange, unresolvedReason, guardUnchanged = false, savedBasisVersion, feeNote, sourceManual = false, sourceHint, vatTagFallback,
 }: {
   label: string;
+  /** 이름에 부가세 표기가 없을 때 이름 옆에 붙일 화면 표기(42a7). */
+  vatTagFallback?: VatTag;
   /** 수수료 입력 칸을 사람이 고친 값이면 true — 기존 「(수정됨)」 배지를 같은 모양으로 보인다. */
   sourceManual?: boolean;
   /** 칸 아래 작은 글씨(출처·사유). 없으면 아무것도 그리지 않는다. */
@@ -4060,13 +4084,15 @@ function FieldRow({
   // 수식 컬럼은 사람이 입력하지 않음(자동 계산 읽기전용) — 단 관리자 수동 수정이 허용된 곳은 예외.
   const isEditable = !readOnly && !isAuto && (type !== "formula" || (canOverride && !!onOverrideChange));
 
-  // NO.771·42a7: 이름 끝 「(VAT 제외)」「(VAT 포함)」「(부가세 포함)」은 떼고 괄호째 작은 회색으로 — title 은 저장된 이름 전체 그대로.
+  // NO.771·42a7: 이름 끝 「(VAT 제외)」「(VAT 포함)」「(부가세 포함)」은 떼고 괄호째 작은 회색으로(「부가세」는 「VAT」로) —
+  //   title 은 저장된 이름 전체 그대로. 이름에 표기가 없으면 앱이 키로 알려 준 표기(vatTagFallback)를 붙인다.
   const vatLabel = splitVatLabel(label);
+  const vatTag = vatLabel.vatTag ?? vatTagFallback;
   return (
     <div className="flex flex-col gap-1 rounded-lg border border-wedly-bd/40 bg-wedly-bg-gray/20 px-3 py-2 min-h-[58px]">
       <div className="text-[11px] text-wedly-muted truncate" title={description ? `${label} — ${description}` : label}>
         {vatLabel.name}
-        {vatLabel.vatTag && <span className="ml-1 text-[10px] text-wedly-muted">{vatLabel.vatTag}</span>}
+        {vatTag && <span className="ml-1 text-[10px] text-wedly-muted">{vatTag}</span>}
         {isAuto && <span className="ml-1 text-[10px] text-wedly-accent">(자동)</span>}
         {type === "formula" && <span className="ml-1 text-[10px] text-wedly-purple">(수식)</span>}
         {lockedNote && <span className="ml-1 text-[10px] text-wedly-muted">({lockedNote})</span>}

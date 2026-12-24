@@ -10,8 +10,8 @@ export const CONTRACT_AMOUNT_TIER_KEY = "계약금";
 /** 화면 표시 전용 키 — 밑줄로 시작해 실제 칸 정의·저장값과 겹치지 않는다. */
 export const CONTRACT_VAT_TIER_KEY = "_계약금VAT포함";
 
-/** 화면 표시 이름. */
-export const CONTRACT_VAT_TIER_LABEL = "계약금(부가세 포함)";
+/** 화면 표시 이름. 「VAT」 표기로 통일한다(42a7 12/23 이아영). */
+export const CONTRACT_VAT_TIER_LABEL = "계약금(VAT 포함)";
 
 /** 마우스 안내 문구. */
 export const CONTRACT_VAT_TIER_DESC = "계약금(공급가) × 1.1 자동 표시 (저장되지 않음)";
@@ -39,14 +39,17 @@ export function contractAmountIncludingVat(value: unknown): number | null {
   return Number.isFinite(parsed) ? Math.round(parsed * 1.1) : null;
 }
 
+/** 사람이 이미 저장해 둔 「계약금 포함」 칸의 이름(옛 「부가세」·새 「VAT」 둘 다, 띄어쓰기 무시). */
+const STORED_VAT_INCLUDED_LABELS: ReadonlySet<string> = new Set(["계약금(부가세포함)", "계약금(VAT포함)"]);
+
 function hasVatIncludedField(fields: readonly FieldDef[]): boolean {
   return fields.some(
-    (f) => f.key === CONTRACT_VAT_TIER_KEY || f.label.replace(/\s+/g, "") === "계약금(부가세포함)",
+    (f) => f.key === CONTRACT_VAT_TIER_KEY || STORED_VAT_INCLUDED_LABELS.has(f.label.replace(/\s+/g, "")),
   );
 }
 
 /**
- * 화면에 그릴 차수 카드 목록(visible)에 「계약금(부가세 포함)」 표시 칸을 계약금 바로 뒤에 끼워 넣는다.
+ * 화면에 그릴 차수 카드 목록(visible)에 「계약금(VAT 포함)」 표시 칸을 계약금 바로 뒤에 끼워 넣는다.
  * - 원본 칸 정의(fields)·rowLayout 저장값은 건드리지 않는다.
  * - 계약금이 속한 줄만 조정해 다른 줄의 칸 묶음은 밀리지 않게 유지한다.
  */
