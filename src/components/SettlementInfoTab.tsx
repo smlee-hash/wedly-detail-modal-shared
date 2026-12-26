@@ -2923,6 +2923,7 @@ function TierCard({
   const success = successKey && typeof tier[successKey] === "number" ? (tier[successKey] as number) : null;
   // 제목 줄 금액 이름은 값을 가져온 칸의 이름 — 앱마다 그 칸이 다르다(일루아는 「[컨설턴트] 성공보수 수수료」).
   const successLabel = fields.find((f) => f.key === successKey)?.label || "성공보수";
+  const showAmount = success != null && success > 0;
 
   // 차수 라벨 = ORDINAL_KO[idx] (고정) + " " + tierSuffix (공통, 어드민 편집)
   const ordinal = ORDINAL_KO[index] || `${index + 1}차`;
@@ -2949,8 +2950,10 @@ function TierCard({
 
   return (
     <div className="rounded-2xl border border-wedly-bd bg-white shadow-sm overflow-hidden">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-wedly-bd/40 bg-wedly-bg-gray/30">
-        <div className="flex items-center gap-2 flex-1 min-w-0">
+      {/* 금액이 있는 카드만: 좁은 화면에서 긴 금액 이름이 제목을 덮지 않게, 자리가 모자라면 금액 줄이 아래로 내려간다
+          (왼쪽이 flex-auto 여야 줄이 바뀐다). 금액 없는 카드(계약·환불)의 모양은 그대로 둔다. */}
+      <div className={`flex items-center justify-between px-4 py-3 border-b border-wedly-bd/40 bg-wedly-bg-gray/30 ${showAmount ? "flex-wrap gap-x-2 gap-y-1" : ""}`}>
+        <div className={`flex items-center gap-2 min-w-0 ${showAmount ? "flex-auto" : "flex-1"}`}>
           <button onClick={() => setOpen(!open)} className="flex items-center gap-2 group flex-shrink-0">
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" className={`text-wedly-muted transition-transform ${open ? "rotate-90" : ""}`}>
               <path d="M4 2l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -2973,6 +2976,7 @@ function TierCard({
                   if (e.key === "Escape") { setSuffixDraft(tierSuffix || ""); setEditingSuffix(false); }
                 }}
                 placeholder="예: 정산 / 계약"
+                size={1}
                 className="min-w-0 flex-1 px-2 py-1 text-[13px] font-bold border border-wedly-accent/40 rounded-md outline-none focus:ring-2 focus:ring-wedly-accent/20 bg-white"
               />
             ) : (
@@ -2986,10 +2990,11 @@ function TierCard({
             )}
           </h4>
         </div>
-        <div className="flex items-center gap-2 flex-shrink-0">
+        {/* 칸 이름은 관리자가 바꿀 수 있어 길이를 모른다 — 금액 글은 접히고 삭제 단추는 남아야 한다. */}
+        <div className={`flex items-center gap-2 ${showAmount ? "min-w-0 ml-auto" : "flex-shrink-0"}`}>
           {renderTierBadge?.(index, tier.id, tierIdDuplicated)}
-          {success != null && success > 0 && (
-            <span className="text-[11px] font-bold text-wedly-accent tabular-nums">{successLabel} {fmtCurrency(success)}원</span>
+          {showAmount && (
+            <span className="min-w-0 text-right text-[11px] font-bold text-wedly-accent tabular-nums">{successLabel} {fmtCurrency(success)}원</span>
           )}
           {!readOnly && canRemove && (
             <button onClick={onRemove} className="p-1 rounded-md text-wedly-t2 hover:text-wedly-red-ink hover:bg-wedly-bg-red transition-colors" title="이 차수 삭제">
