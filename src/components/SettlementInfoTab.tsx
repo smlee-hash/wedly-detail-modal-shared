@@ -2921,6 +2921,8 @@ function TierCard({
   useEffect(() => { setSuffixDraft(tierSuffix || ""); }, [tierSuffix]);
 
   const success = successKey && typeof tier[successKey] === "number" ? (tier[successKey] as number) : null;
+  // 제목 줄 금액 이름은 값을 가져온 칸의 이름 — 앱마다 그 칸이 다르다(일루아는 「[컨설턴트] 성공보수 수수료」).
+  const successLabel = fields.find((f) => f.key === successKey)?.label || "성공보수";
 
   // 차수 라벨 = ORDINAL_KO[idx] (고정) + " " + tierSuffix (공통, 어드민 편집)
   const ordinal = ORDINAL_KO[index] || `${index + 1}차`;
@@ -2987,7 +2989,7 @@ function TierCard({
         <div className="flex items-center gap-2 flex-shrink-0">
           {renderTierBadge?.(index, tier.id, tierIdDuplicated)}
           {success != null && success > 0 && (
-            <span className="text-[11px] font-bold text-wedly-accent tabular-nums">성공보수 {fmtCurrency(success)}원</span>
+            <span className="text-[11px] font-bold text-wedly-accent tabular-nums">{successLabel} {fmtCurrency(success)}원</span>
           )}
           {!readOnly && canRemove && (
             <button onClick={onRemove} className="p-1 rounded-md text-wedly-t2 hover:text-wedly-red-ink hover:bg-wedly-bg-red transition-colors" title="이 차수 삭제">
