@@ -3561,7 +3561,8 @@ function FieldRow({
                 onBlur={(e) => {
                   const raw = e.target.value;
                   const n = Number(raw);
-                  onOverrideChange?.(raw === "" || !Number.isFinite(n) ? null : n);
+                  // 고치지 않고 나왔으면 수동값을 남기지 않는다 — 남기면 그 뒤로 수식이 다시 계산되지 않는다.
+                  if (raw !== e.target.defaultValue) onOverrideChange?.(raw === "" || !Number.isFinite(n) ? null : n);
                   setEditing(false);
                 }}
                 onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setEditing(false); }}

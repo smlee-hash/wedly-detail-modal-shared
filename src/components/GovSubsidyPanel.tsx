@@ -220,6 +220,8 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     const createPromiseRef = useRef<Promise<string> | null>(null);
     // 합친 차수 저장은 한 번에 하나씩 차례로 보낸다 — 늦게 도착한 앞 저장이 뒤 저장(되돌림 등)을 덮지 않게(saveMergedTiers).
     const tierSaveChainRef = useRef<Promise<void>>(Promise.resolve());
+    // 마지막 저장이 실패한 「칸 묶음|계약 줄」. 화면에는 저장 안 된 값이 남아 있어, 안 바뀐 것처럼 보여도 성공할 때까지 다시 보낸다.
+    const failedTierSavesRef = useRef(new Set<string>());
 
     useEffect(() => {
       adapter.api.currentUser().then((u) => setUserName(u?.name ?? "")).catch(() => {});
@@ -246,9 +248,11 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     const data = (entry?.row ?? {}) as Record<string, unknown>;
 
     // 히스토리 소유 항목 — filterHistoryRows 를 넣은 앱만 계약(정책) 행과 따로 정한다.
-    // 안 넣으면 historyOwnerIds=null, historyEntryId=entryId 라 아래 히스토리 코드는 예전과 똑같다.
+    // 안 넣은 앱은 계약 줄이 하나면 예전과 똑같고(null), 여럿이면 모든 계약 줄의 기록을 합친다 — 계약을 고르는 알약이 없어
+    // 첫 줄만 읽으면 나머지 계약의 글을 볼 길이 없다.
     // 값·수수료·미팅 저장(ensureEntryId·saveOrCreate)은 이 값을 보지 않고 계속 entryId(정책 행)만 쓴다.
-    const historyOwnerIds = config.filterHistoryRows ? uniqueEntryIds(config.filterHistoryRows(rows)) : null;
+    const historyOwnerIds = config.filterHistoryRows ? uniqueEntryIds(config.filterHistoryRows(rows))
+      : policyRows.length > 1 ? uniqueEntryIds(policyRows) : null;
     const historyEntryId = historyOwnerIds ? (historyOwnerIds[0] ?? "") : entryId;
     const historyOwnerKey = historyOwnerIds ? JSON.stringify(historyOwnerIds) : "";
 
@@ -520,17 +524,20 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       const failed: string[] = [];
       let firstError = "";
       for (const [ownerId, tiers] of byOwner) {
+        const mark = `${key}|${ownerId}`;
         const before = beforeByOwner
           ? (beforeByOwner.get(ownerId) ?? [])
           : parseTierArray((policyRows.find((r) => r.entryId === ownerId)?.row ?? {})[key]);
         // 안 바뀐 줄은 건드리지 않는다 — 화면이 떨군 키·빈 칸 채움 때문에 글자 비교로는 늘 「바뀜」이라
         // 화면과 같은 규칙으로 맞춰 본다(독립 리뷰 P1-1). 바뀐 줄은 화면 값 그대로 — 알약 시절과 같다.
-        if (!tierListChanged(before, tiers)) continue;
+        if (!failedTierSavesRef.current.has(mark) && !tierListChanged(before, tiers)) continue;
         const after = JSON.stringify(tiers);
         try {
           await config.savePolicyField(ownerId, key, after);
+          failedTierSavesRef.current.delete(mark);
           wrote.push(ownerId);
         } catch (e) {
+          failedTierSavesRef.current.add(mark);
           failed.push(ownerId);
           if (!firstError) firstError = e instanceof Error ? e.message : "저장에 실패했습니다.";
         }
@@ -560,7 +567,18 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       const ref = parseMergedTierId(tier?.id);
       const owner = ref ? policyOwnerIds[ref.ownerIndex] : undefined;
       const found = owner ? policyRows.find((r) => r.entryId === owner) : undefined;
-      return found ? ({ ...evalBase, ...(found.row ?? {}) } as Record<string, unknown>) : null;
+      if (!found) return null;
+      // 상세를 연 줄이 다른 계약 줄이면 그 계약이 가진 칸은 깔지 않는다 — 이 줄의 빈 비율 칸에 남의 계약금·수수료가
+      // 섞여 자동 저장된다. 회사 공통 칸(경정청구 줄·목록에만 있는 칸)은 조건 수식이 읽으므로 그대로 깐다.
+      const opened = policyRows.find((r) => r.entryId !== owner && r.entryId === primaryRow["_id"])?.row;
+      const base = opened
+        ? buildGovEvalBase(
+            rows as ReadonlyArray<{ domain?: string; row?: unknown }>,
+            Object.fromEntries(Object.entries(primaryRow as Record<string, unknown>).filter(([k]) => !(k in opened))),
+            COMMON_BASIC_FIELD_SPECS,
+          )
+        : evalBase;
+      return { ...base, ...(found.row ?? {}) } as Record<string, unknown>;
     };
 
     // 저장 약속(Promise)을 그대로 돌려준다 — 호출한 쪽이 끝나기를 기다릴 수 있어야 한다(원래 onSaveFor 와 같은 동작).

@@ -252,6 +252,19 @@ describe("filterHistoryRows — 계약 행이 있으면 예전 히스토리 그�
   });
 });
 
+describe("filterHistoryRows 를 안 넣은 앱 — 계약 줄이 여럿이면 모든 계약의 기록을 합친다", () => {
+  it("계약 알약이 없으니 둘째 계약 줄의 글도 보이고, 수정은 그 줄로 간다", async () => {
+    backend = makeBackend({ "pol-1": [], "pol-2": [{ id: "p2", text: "둘째 계약 메모", author: "가" }] });
+    vi.stubGlobal("fetch", backend.fetchFn);
+    render(makeConfig(), rowsOf("pol-1", "pol-2"));
+    expect(historyProps().pageId).toBe("pol-1");
+    const a = historyAdapter();
+    expect((await a.fetch()).comments.map((c) => c.id)).toEqual(["p2"]);
+    await a.edit({ commentId: "p2", text: "고친 글" });
+    expect(backend.writes()).toEqual(["PATCH /api/comments/pol-2"]);
+  });
+});
+
 describe("filterHistoryRows — 여러 소유 항목의 댓글을 합치고 수정·삭제는 원래 주인에게", () => {
   const seed = () => ({
     "pol-1": [{ id: "p1", text: "계약 메모", author: "가" }],

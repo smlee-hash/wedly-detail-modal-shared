@@ -63,14 +63,14 @@ function makeConfig(over: Partial<GovSubsidyPanelConfig> = {}): GovSubsidyPanelC
 
 const PRIMARY_ROW = { _id: "co-1", "15사업자번호": "123-45-67890" };
 
-function renderTab(rs: Rows, prefix: "contract" | "settlement" | "refund", config = makeConfig()) {
+function renderTab(rs: Rows, prefix: "contract" | "settlement" | "refund", config = makeConfig(), primaryRow: Record<string, unknown> = PRIMARY_ROW) {
   captured.settlement.length = 0;
   const Panel = createGovSubsidyPanel(config) as unknown as React.ComponentType<Record<string, unknown>>;
   const onSaved = vi.fn();
   const html = renderToStaticMarkup(
     React.createElement(Panel, {
       rows: rs,
-      primaryRow: PRIMARY_ROW,
+      primaryRow,
       isAdmin: true,
       onSaved,
       adapter: { api: { currentUser: async () => ({ name: "테스터" }) }, components: {} },
@@ -139,6 +139,22 @@ describe("차수 합치기 — 알약 없이 한 목록", () => {
     expect(fn({ id: `gm1~${T2}` })?.["07계약금"]).toBe(999);
     expect(fn({ id: `gm0~${T1}` })?.["07계약금"]).toBe(100);
     expect(fn({ id: "아무거나" })).toBeNull();
+  });
+
+  it("주인 줄에 비율 칸이 비어 있어도 상세를 연 다른 계약 줄의 값을 빌려 오지 않는다(돈 — 갈래 전체 리뷰)", () => {
+    const pol1 = { _id: "pol-1", 정산정보: [{ id: T1 }], "07계약금": 10000000, "13컨설턴트수수료": 2000000 };
+    const rs = [
+      ...rowsWith({ "pol-1": pol1, "pol-2": { 정산정보: [{ id: T2 }], "07계약금": 5000000 } }),
+      { entryId: "tax-1", domain: "tax-amendment", row: { "27주소지": "서울" } },
+    ] as unknown as Rows;
+    // 컨설턴트 앱은 누른 계약 줄을 그대로 primaryRow 로 넘긴다.
+    const fn = renderTab(rs, "settlement", makeConfig(), pol1).tab.rateRowForTier as (t: Tier) => Record<string, unknown> | null;
+    const second = fn({ id: `gm1~${T2}` });
+    expect(second?.["07계약금"]).toBe(5000000);
+    expect(second?.["13컨설턴트수수료"]).toBeUndefined();
+    // 회사 공통 바탕(경정청구 줄)은 그대로 깔린다 — 조건 수식이 읽는 칸이다.
+    expect(second?.["27주소지"]).toBe("서울");
+    expect(fn({ id: `gm0~${T1}` })?.["13컨설턴트수수료"]).toBe(2000000);
   });
 });
 
@@ -297,6 +313,30 @@ describe("차수 합치기 — 저장은 원래 줄로 되돌린다", () => {
     await onSave(v100, v200);
     expect(savePolicyField).toHaveBeenCalledTimes(2);
     expect(savePolicyField.mock.calls[1]).toEqual(["pol-1", "계약정보_차수", JSON.stringify([{ id: T1, 금액: 100 }])]);
+  });
+
+  it("저장에 실패한 뒤 같은 값으로 다시 시도하면 실제로 다시 보낸다(갈래 전체 리뷰 — 오류 안내만 지워지던 것)", async () => {
+    savePolicyField.mockImplementationOnce(async () => {
+      throw new Error("서버 오류");
+    });
+    const r = rowsWith({
+      "pol-1": { 계약정보_차수: [{ id: T1, 금액: 100 }] },
+      "pol-2": { 계약정보_차수: [{ id: T2, 금액: 2 }] },
+    });
+    const { tab } = renderTab(r, "contract");
+    const onSave = tab.onSave as (json: string, prev?: string) => void | Promise<void>;
+    const tiers = rawTiers(tab);
+    const v200 = JSON.stringify(tiers.map((t) => (String(t.id).startsWith("gm0~") ? { ...t, 금액: 200 } : t)));
+    await onSave(v200, JSON.stringify(tiers));
+    // 화면에는 200 이 남아 있다 — 칸을 눌렀다 나오면 바뀌기 전 목록도 200 으로 온다.
+    await onSave(v200, v200);
+    expect(savePolicyField.mock.calls).toEqual([
+      ["pol-1", "계약정보_차수", JSON.stringify([{ id: T1, 금액: 200 }])],
+      ["pol-1", "계약정보_차수", JSON.stringify([{ id: T1, 금액: 200 }])],
+    ]);
+    // 다시 보내 성공했으면 그다음부터는 바뀐 것이 없으니 보내지 않는다.
+    await onSave(v200, v200);
+    expect(savePolicyField).toHaveBeenCalledTimes(2);
   });
 
   it("바뀐 것이 없으면 아무 줄도 저장하지 않는다", async () => {
