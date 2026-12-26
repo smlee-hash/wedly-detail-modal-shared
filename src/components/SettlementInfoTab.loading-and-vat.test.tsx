@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 개선 4327b6a9:
 // 1) 정부지원금 정산정보 탭을 열 때 칸·설정을 불러오는 동안 「컬럼이 없습니다」와 기본 카드 이름(정책자금 총액 등) 대신 불러오는 중 표시를 보인다.
-// 2) 회사 통합 카드(GovSubsidyPanel) 계약정보 차수 카드에 「계약금(부가세 포함)」(계약금×1.1, 읽기 전용·저장 안 함)을 보인다.
+// 2) 회사 통합 카드(GovSubsidyPanel) 계약정보 차수 카드에 「계약금(VAT 포함)」(계약금×1.1, 읽기 전용·저장 안 함)을 보인다.
 import React, { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -153,7 +153,7 @@ describe("정산정보 탭 초기 로딩 표시", () => {
   });
 });
 
-describe("회사 통합 카드(GovSubsidyPanel) 계약정보 — 계약금(부가세 포함) 표시", () => {
+describe("회사 통합 카드(GovSubsidyPanel) 계약정보 — 계약금(VAT 포함) 표시", () => {
   it("계약정보 차수 카드에 계약금 × 1.1 이 읽기 전용으로 보이고, 계약금을 수정하면 저장 값에는 포함되지 않으며 화면은 즉시 갱신된다", async () => {
     const id = ++seq;
     const savePolicyField = vi.fn<(...args: unknown[]) => Promise<void>>(async () => {});
@@ -199,9 +199,9 @@ describe("회사 통합 카드(GovSubsidyPanel) 계약정보 — 계약금(부�
       await new Promise((r) => setTimeout(r, 20));
     });
 
-    // 1) 계약금(부가세 포함) 칸이 계약금 바로 뒤에 보이고 1,100,000원으로 표시된다.
-    const vatTitle = host.querySelector<HTMLElement>('[title^="계약금(부가세 포함)"]');
-    if (!vatTitle) throw new Error("계약금(부가세 포함) 칸이 없습니다");
+    // 1) 계약금(VAT 포함) 칸이 계약금 바로 뒤에 보이고 1,100,000원으로 표시된다.
+    const vatTitle = host.querySelector<HTMLElement>('[title^="계약금(VAT 포함)"]');
+    if (!vatTitle) throw new Error("계약금(VAT 포함) 칸이 없습니다");
     const vatBox = vatTitle.parentElement!;
     expect(vatBox.textContent).toContain("1,100,000원");
 
@@ -211,7 +211,7 @@ describe("회사 통합 카드(GovSubsidyPanel) 계약정보 — 계약금(부�
     expect(vatBox.querySelector("input")).toBeNull();
     expect(savePolicyField).not.toHaveBeenCalled();
 
-    // 3) 계약금을 2,000,000으로 고치면 계약금(부가세 포함)이 2,200,000원으로 갱신되고 저장 JSON에는 _계약금VAT포함이 없다.
+    // 3) 계약금을 2,000,000으로 고치면 계약금(VAT 포함)이 2,200,000원으로 갱신되고 저장 JSON에는 _계약금VAT포함이 없다.
     const contractTitle = host.querySelector<HTMLElement>('[title="계약금(공급가·부가세 제외)"]');
     if (!contractTitle) throw new Error("계약금 칸이 없습니다");
     const contractBox = contractTitle.parentElement!;
@@ -232,12 +232,13 @@ describe("회사 통합 카드(GovSubsidyPanel) 계약정보 — 계약금(부�
     expect(savePolicyField).toHaveBeenCalledTimes(1);
     const savedJson = String(savePolicyField.mock.calls[0][2]);
     expect(savedJson).not.toContain("_계약금VAT포함");
+    expect(savedJson).not.toContain("VAT 포함");
     expect(savedJson).not.toContain("부가세 포함");
     const savedTiers = JSON.parse(savedJson) as Array<Record<string, unknown>>;
     expect(savedTiers[0]["계약금"]).toBe(2_000_000);
   });
 
-  it("정산정보·환불정보 탭이나 showContractVatIncluded 가 꺼진 경우에는 계약금(부가세 포함)을 덧붙이지 않는다", async () => {
+  it("정산정보·환불정보 탭이나 showContractVatIncluded 가 꺼진 경우에는 계약금(VAT 포함)을 덧붙이지 않는다", async () => {
     const id = ++seq;
     vi.stubGlobal("fetch", vi.fn(async (url: string) =>
       String(url).includes("fields") ? okJson(CONTRACT_FIELDS) : okJson({})));
@@ -261,6 +262,6 @@ describe("회사 통합 카드(GovSubsidyPanel) 계약정보 — 계약금(부�
       await new Promise((r) => setTimeout(r, 15));
     });
 
-    expect(host.querySelector('[title^="계약금(부가세 포함)"]')).toBeNull();
+    expect(host.querySelector('[title^="계약금(VAT 포함)"]')).toBeNull();
   });
 });

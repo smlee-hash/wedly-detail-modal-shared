@@ -22,6 +22,17 @@ describe("contractAmountIncludingVat", () => {
 });
 
 describe("withContractVatDisplayLayout", () => {
+  it("화면 표시 이름은 「계약금(VAT 포함)」이다 (42a7 12/23 이아영)", () => {
+    expect(CONTRACT_VAT_TIER_LABEL).toBe("계약금(VAT 포함)");
+  });
+
+  it("옛 이름·새 이름 어느 쪽으로든 이미 저장된 포함 칸이 있으면 또 끼워 넣지 않는다", () => {
+    for (const label of ["계약금(부가세 포함)", "계약금 (VAT 포함)"]) {
+      const visible = { fields: [f("계약금", "계약금", "number"), f("custom_vat", label, "formula")], rowLayout: [1, 1] };
+      expect(withContractVatDisplayLayout(visible, true, false)).toBe(visible);
+    }
+  });
+
   it("꺼져 있거나 계약금 칸이 없거나 이미 부가세 포함 칸이 있으면 그대로 돌려준다", () => {
     const base = { fields: [f("계약일", "계약일", "date"), f("계약금", "계약금", "number")], rowLayout: [2] };
     expect(withContractVatDisplayLayout(base, false, false)).toBe(base);
