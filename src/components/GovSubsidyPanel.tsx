@@ -296,7 +296,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       }
     }, [contractLocked]);
     const historyGate = resolveHistoryGate({ entryId: historyEntryId, canEditValues, canWriteHistory, hasCreateContract: Boolean(config.createContract), rowsLoadFailed });
-    const MeetingsTab = adapter.components.MeetingsTab as ComponentType<{ rawValue: unknown; onSave: (json: string) => void; readOnly?: boolean }>;
+    const MeetingsTab = adapter.components.MeetingsTab as ComponentType<{ rawValue: unknown; onSave: (json: string) => void; readOnly?: boolean; entryId?: string }>;
 
     const historyAdapter = useMemo<HistoryAdapter>(() => {
       const url = config.commentsPath(historyEntryId);
@@ -428,7 +428,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       return createPromiseRef.current;
     }
 
-    async function saveOrCreate(key: string, value: string | number | boolean | null) {
+    async function saveOrCreate(key: string, value: string | number | boolean | null, ownerId = entryId) {
       if (!config.savePolicyField) return;
       // 잠긴 뒤에 늦게 들어온 저장 — 값은 저장하지 않고 안내 한 줄만(오류 문구·재시도 없음).
       if (!entryId && !createdIdRef.current && lockedRef.current) {
@@ -437,7 +437,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       }
       setErr(null);
       try {
-        const id = await ensureEntryId();
+        const id = ownerId || (await ensureEntryId());
         await config.savePolicyField(id, key, value);
         onSaved?.();
       } catch (e) {
@@ -561,24 +561,22 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       return { entryId: owner, tierId: ref ? ref.originalId : mergedId };
     }
 
+    /** 그 계약 줄의 비율·조건 수식이 깔고 읽을 바탕. 상세를 연 줄이 다른 계약 줄이면 그 계약이 가진 칸은 뺀다 —
+     *  이 줄의 빈 비율 칸에 남의 계약금·수수료가 섞여 자동 저장된다. 회사 공통 칸(경정청구 줄·목록에만 있는 칸)은 남긴다. */
+    function evalBaseFor(ownerId: string): Record<string, unknown> {
+      const opened = policyRows.find((r) => r.entryId !== ownerId && r.entryId === primaryRow["_id"])?.row;
+      if (!opened) return evalBase;
+      const own = Object.entries(primaryRow as Record<string, unknown>).filter(([k]) => !(k in opened));
+      return buildGovEvalBase(rows as ReadonlyArray<{ domain?: string; row?: unknown }>, Object.fromEntries(own), COMMON_BASIC_FIELD_SPECS);
+    }
+
     /** 수수료 비율은 **그 차수가 실제로 속한 계약 줄** 기준으로 — 합치면서 대표 줄 비율이
      *  남의 줄 차수에 쓰이던 것을 막는다(ERP 판 독립 리뷰 F3, 돈 칸). */
     const rateRowForTier = (tier: Record<string, unknown>) => {
       const ref = parseMergedTierId(tier?.id);
       const owner = ref ? policyOwnerIds[ref.ownerIndex] : undefined;
       const found = owner ? policyRows.find((r) => r.entryId === owner) : undefined;
-      if (!found) return null;
-      // 상세를 연 줄이 다른 계약 줄이면 그 계약이 가진 칸은 깔지 않는다 — 이 줄의 빈 비율 칸에 남의 계약금·수수료가
-      // 섞여 자동 저장된다. 회사 공통 칸(경정청구 줄·목록에만 있는 칸)은 조건 수식이 읽으므로 그대로 깐다.
-      const opened = policyRows.find((r) => r.entryId !== owner && r.entryId === primaryRow["_id"])?.row;
-      const base = opened
-        ? buildGovEvalBase(
-            rows as ReadonlyArray<{ domain?: string; row?: unknown }>,
-            Object.fromEntries(Object.entries(primaryRow as Record<string, unknown>).filter(([k]) => !(k in opened))),
-            COMMON_BASIC_FIELD_SPECS,
-          )
-        : evalBase;
-      return { ...base, ...(found.row ?? {}) } as Record<string, unknown>;
+      return found ? ({ ...evalBaseFor(found.entryId), ...(found.row ?? {}) } as Record<string, unknown>) : null;
     };
 
     // 저장 약속(Promise)을 그대로 돌려준다 — 호출한 쪽이 끝나기를 기다릴 수 있어야 한다(원래 onSaveFor 와 같은 동작).
@@ -612,7 +610,7 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
     // row: 평가 바탕 행(evalBase = 경정청구 행+primaryRow+공통 칸 채움) + 정산 행(data) — 정산 키가 우선(덮어씀).
     //   conditionValues 는 row 에서 오므로, 조건 기준 칸(27주소지·DB분류·영업담당)이 전 화면에서 채워진다(NO.125 반려 재작업).
     const settlementCommon: Record<string, unknown> = {
-      row: { ...evalBase, ...(data ?? {}) },
+      row: { ...evalBaseFor(entryId), ...(data ?? {}) },
       isAdmin: canEditValues,
       readOnly: !canEditValues,
       allowStructureEdit: config.allowStructureEdit && isAdmin,
@@ -631,6 +629,11 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
       conditionFieldOptions: condOpts,
       rateRowForTier,
     };
+
+    // 미팅정보는 미팅이 든 계약 줄을 모두 보여 주고 각자 제 줄에 저장한다 — 계약을 고르는 알약이 없어 첫 줄만 읽으면
+    // 나머지 계약의 방문 일정을 볼 길이 없다. 어디에도 없으면 대표 줄 하나(계약 줄이 없으면 첫 저장 때 자동 생성).
+    const withMeetings = policyRows.filter((r) => parseTierArray((r.row ?? {})["_meetings"]).length > 0);
+    const meetingRows = withMeetings.length > 0 ? withMeetings : [{ entryId, row: data }];
 
     const lockDroppedMessage = contractLocked && lockDropped ? CONTRACT_LOCK_DROPPED_NOTICE : undefined;
     const shownError = err;
@@ -750,7 +753,13 @@ export function createGovSubsidyPanel(config: GovSubsidyPanelConfig) {
             <div className="p-4">
               {/* 미팅 부품은 앱이 주입한다 — 안 넣은 앱에서 그대로 그리면 상세창이 통째로 흰 화면이 된다. */}
               {MeetingsTab ? (
-                <MeetingsTab readOnly={!canEditValues} rawValue={data["_meetings"] ?? null} onSave={canEditValues ? (json: string) => saveOrCreate("_meetings", json) : () => {}} />
+                // 대표 줄의 key 는 고정 — 첫 저장으로 줄 번호가 생겨도 입력하던 카드가 다시 그려지지 않게.
+                meetingRows.map((r, i) => (
+                  <div key={r.entryId === entryId ? "primary" : r.entryId} className={i > 0 ? "mt-6" : undefined}>
+                    {i > 0 && <p className="mb-2 text-[13px] font-semibold text-wedly-t2">다른 계약의 방문 일정</p>}
+                    <MeetingsTab entryId={r.entryId} readOnly={!canEditValues} rawValue={(r.row ?? {})["_meetings"] ?? null} onSave={canEditValues ? (json: string) => saveOrCreate("_meetings", json, r.entryId) : () => {}} />
+                  </div>
+                ))
               ) : (
                 <p className="text-[13px] text-wedly-muted">이 앱에서는 미팅정보를 볼 수 없습니다.</p>
               )}

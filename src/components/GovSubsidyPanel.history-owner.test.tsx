@@ -520,3 +520,38 @@ describe("filterHistoryRows 미주입 — 예전 동작 그대로", () => {
     }
   });
 });
+
+describe("미팅정보 — 계약 줄이 여럿이면 미팅이 든 줄을 모두 보여 준다", () => {
+  const M1 = '[{"datetime":"2026-10-01T10:00","memo":"첫 계약"}]';
+  const M2 = '[{"datetime":"2026-11-01T10:00","memo":"둘째 계약"}]';
+  const withMeetings = (spec: Record<string, string | null>) =>
+    Object.entries(spec).map(([entryId, m]) => ({ entryId, domain: "policy-fund", row: m === null ? {} : { _meetings: m } })) as unknown as Rows;
+  const draw = (rs: Rows) => {
+    const { html } = render(makeConfig(), rs, { subTab: "meetings", onSubTabChange: () => {}, hideSubTabBar: true });
+    return { html, tabs: captured.meetings.map((p) => ({ entryId: p.entryId, rawValue: p.rawValue, onSave: p.onSave as (json: string) => Promise<void> })) };
+  };
+
+  it("둘째 줄에만 미팅이 있으면 그 줄을 보여 주고 그 줄에 저장한다(자료 숨김 — 갈래 전체 리뷰)", async () => {
+    const { tabs } = draw(withMeetings({ "pol-1": null, "pol-2": M2 }));
+    expect(tabs.map((t) => [t.entryId, t.rawValue])).toEqual([["pol-2", M2]]);
+    await tabs[0].onSave("[]");
+    expect(savePolicyField.mock.calls).toEqual([["pol-2", "_meetings", "[]"]]);
+  });
+
+  it("두 줄 모두 미팅이 있으면 따로 보여 주고 각자 제 줄에 저장한다", async () => {
+    const { html, tabs } = draw(withMeetings({ "pol-1": M1, "pol-2": M2, "pol-3": "[]" }));
+    expect(tabs.map((t) => [t.entryId, t.rawValue])).toEqual([["pol-1", M1], ["pol-2", M2]]);
+    expect(html.split("다른 계약의 방문 일정")).toHaveLength(2);
+    await tabs[1].onSave("[1]");
+    await tabs[0].onSave("[2]");
+    expect(savePolicyField.mock.calls).toEqual([["pol-2", "_meetings", "[1]"], ["pol-1", "_meetings", "[2]"]]);
+  });
+
+  it("미팅이 어디에도 없으면 예전처럼 대표 줄 하나만 보여 준다", async () => {
+    const { html, tabs } = draw(withMeetings({ "pol-1": null, "pol-2": "[]" }));
+    expect(tabs.map((t) => [t.entryId, t.rawValue])).toEqual([["pol-1", null]]);
+    expect(html).not.toContain("다른 계약의 방문 일정");
+    await tabs[0].onSave("[1]");
+    expect(savePolicyField.mock.calls).toEqual([["pol-1", "_meetings", "[1]"]]);
+  });
+});

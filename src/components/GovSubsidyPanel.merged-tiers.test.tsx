@@ -156,6 +156,20 @@ describe("차수 합치기 — 알약 없이 한 목록", () => {
     expect(second?.["27주소지"]).toBe("서울");
     expect(fn({ id: `gm0~${T1}` })?.["13컨설턴트수수료"]).toBe(2000000);
   });
+
+  it("아직 저장 안 한 첫 차수·새 차수(대표 줄 몫)도 상세를 연 다른 계약 줄의 값을 빌려 오지 않는다(돈 — 갈래 전체 재리뷰)", () => {
+    const pol2 = { _id: "pol-2", "07계약금": 10000000, "13컨설턴트수수료": 2000000, 목록칸: "표에만" };
+    const rs = [
+      ...rowsWith({ "pol-1": { "07계약금": 5000000 }, "pol-2": { "07계약금": 10000000, "13컨설턴트수수료": 2000000 } }),
+      { entryId: "tax-1", domain: "tax-amendment", row: { "27주소지": "서울" } },
+    ] as unknown as Rows;
+    const row = renderTab(rs, "settlement", makeConfig(), pol2).tab.row as Record<string, unknown>;
+    expect(row["07계약금"]).toBe(5000000);
+    expect(row["13컨설턴트수수료"]).toBeUndefined();
+    // 계약 줄에 없는 목록 전용 칸과 회사 공통 칸은 조건 수식이 읽으므로 남긴다.
+    expect(row["목록칸"]).toBe("표에만");
+    expect(row["27주소지"]).toBe("서울");
+  });
 });
 
 describe("차수 합치기 — 저장은 원래 줄로 되돌린다", () => {
