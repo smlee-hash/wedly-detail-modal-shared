@@ -62,6 +62,8 @@ import { appendFieldOption, setFieldOptionColorDef } from "./field-option-append
 import { splitHiddenFields, mergeHiddenFields, hiddenFieldConflictKind } from "./hidden-fields-merge";
 import { FeeBasisNote, feeBasisNoteOf, type FeeBasisNoteResult } from "./fee-basis-display";
 import { splitVatLabel, type VatTag } from "./vat-label";
+import { newLargeValues, rebaseTierEdit, type LargeValueItem } from "./large-value-guard";
+import { LargeValueDialog } from "./LargeValueDialog";
 import {
   CONTRACT_AMOUNT_TIER_KEY,
   CONTRACT_VAT_TIER_DESC,
@@ -515,6 +517,11 @@ export default function SettlementInfoTab({
     tiersRef.current = next;
     setTiers(next);
   }, []);
+  // 마지막으로 불러오거나 저장으로 넘긴 차수 — 큰 값 경고가 「이번에 바뀐 값」을 가르고, 취소하면 이 모양으로 되돌린다.
+  const settledTiersRef = useRef(tiers);
+  const [largePending, setLargePending] = useState<
+    { base: TierData[]; next: TierData[]; editIntent?: TierFieldEditIntentV1; items: LargeValueItem[] } | null
+  >(null);
   // 마지막으로 불러오거나 저장한 차수의 정규화 전 원본 모양(id 별) — 직접 고침 의도의 "이전 값"은 여기서 읽는다.
   //   화면 차수(tiersRef)는 없던 칸·빈 글자가 null 로 바뀐 뒤라 원래 있던 값인지 알 수 없다.
   const tierShapesRef = useRef<TierPersistedShapes>(NO_TIER_SHAPES);
@@ -771,13 +778,15 @@ export default function SettlementInfoTab({
     // 첫 칸 초안에는 아직 저장된 금액이 없다. 기존 id만 유지하고 표시용 null을 이전 저장값으로 보내지 않는다.
     const missingSource = rawValue == null || (typeof rawValue === "string" && rawValue.trim() === "");
     tierShapesRef.current = snapshotPersistedTiers(loaded.isDraft || missingSource ? loaded.tiers.map(tier => ({ id: tier.id })) : rawValue);
+    settledTiersRef.current = loaded.tiers;
     replaceTiers(loaded.tiers);
     setUnsavedFirstTierDraft(loaded.isDraft);
   }, [rawValue, fields, ensureFirstTier, replaceTiers]);
   useEffect(() => { resetTiersFromSaved(); }, [resetTiersFromSaved, saveResetRevision, savedBasisVersion]);
 
   // editIntent 는 사용자가 칸을 직접 고친 확정에서만 넘어온다 — 같은 객체를 onSave 에 한 번만 건넨다.
-  const persist = useCallback((next: TierData[], editIntent?: TierFieldEditIntentV1) => {
+  //   largeConfirmed 는 큰 값 경고 창에서 「그래도 저장」을 누른 저장에만 참이다.
+  const persist = useCallback((next: TierData[], editIntent?: TierFieldEditIntentV1, largeConfirmed = false) => {
     // 추가·삭제·이름·자동 계산 등 모든 저장 경로에서, 아직 모르는 칸을 빈 값으로 덮지 않는다.
     if (!fieldsLoaded || fieldsLoadedPathRef.current !== fieldsApiPath || currentFieldsPathRef.current !== fieldsApiPath) {
       resetTiersFromSaved();
@@ -786,6 +795,15 @@ export default function SettlementInfoTab({
     if (canStartSave && !canStartSave()) { resetTiersFromSaved(); return; }
 
     if (readOnly) return;
+    if (!largeConfirmed) {
+      const items = newLargeValues(settledTiersRef.current, next, fields);
+      if (items.length > 0) {
+        // 창이 떠 있는 동안 자동 계산이 한 번 더 저장을 부를 수 있다 — 사람이 고친 기록은 처음 것을 지킨다.
+        setLargePending((prev) => ({ base: settledTiersRef.current, next, editIntent: editIntent ?? prev?.editIntent, items }));
+        return;
+      }
+    }
+    settledTiersRef.current = next;
     if (ensureFirstTier && next.length > 0) setUnsavedFirstTierDraft(false);
     const json = JSON.stringify(next);
     // 저장 확인을 부모가 관리하면 실제 다시 읽은 원본만 이전 값이다. 미확인 표시값은 쓰지 않는다.
@@ -793,7 +811,22 @@ export default function SettlementInfoTab({
     if (saveResetRevision === undefined) tierShapesRef.current = snapshotPersistedTiers(json);
     if (editIntent) onSave(json, editIntent);
     else onSave(json);
-  }, [onSave, ensureFirstTier, readOnly, canStartSave, resetTiersFromSaved, saveResetRevision, fieldsLoaded, fieldsApiPath]);
+  }, [onSave, ensureFirstTier, readOnly, canStartSave, resetTiersFromSaved, saveResetRevision, fieldsLoaded, fieldsApiPath, fields]);
+
+  const cancelLargeSave = useCallback(() => {
+    setLargePending(null);
+    replaceTiers(settledTiersRef.current);
+  }, [replaceTiers]);
+  const confirmLargeSave = useCallback(() => {
+    if (!largePending) return;
+    if (readOnly) { cancelLargeSave(); return; }
+    const { base, next, editIntent } = largePending;
+    // 창이 떠 있는 동안 서버 값이 새로 들어왔으면 그 위에 이번에 바꾼 칸만 얹는다. 저장 안 한 초안은 덮을 값이 없다.
+    const merged = tiersRef.current === next || unsavedFirstTierDraft ? next : rebaseTierEdit(base, next, tiersRef.current);
+    setLargePending(null);
+    replaceTiers(merged);
+    persist(merged, editIntent, true);
+  }, [largePending, readOnly, cancelLargeSave, unsavedFirstTierDraft, replaceTiers, persist]);
 
   // 칸 정의(컬럼 추가·종류 변경·삭제)를 바꾼 뒤 차수에도 칸 모양을 맞춰 저장한다.
   //   저장 안 한 첫 칸 초안은 사람이 값을 넣은 적이 없으니 화면만 맞추고, 정산 저장·계약 줄 만들기는 부르지 않는다.
@@ -3221,6 +3254,15 @@ export default function SettlementInfoTab({
           </div>
         );
       })()}
+
+      {largePending && (
+        <LargeValueDialog
+          items={largePending.items}
+          tierName={(item) => `${ORDINAL_KO[item.tierIndex] || `${item.tierIndex + 1}차`} ${tierSuffix}`.trim()}
+          onCancel={cancelLargeSave}
+          onConfirm={confirmLargeSave}
+        />
+      )}
 
       {/* 자체 위들리 알림 모달 (브라우저 기본 alert 대체 — 앱 내부 대화상자 의존 없이 자체 완결) */}
       {noticeMsg && (
