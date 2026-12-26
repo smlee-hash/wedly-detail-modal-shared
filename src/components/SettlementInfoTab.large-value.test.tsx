@@ -19,6 +19,7 @@ describe("큰 값 저장 경고", () => {
   let container: HTMLDivElement;
   let root: Root;
   let saves: { raw: string; intent: { fieldKey: string } | undefined }[];
+  let fieldDefs: FieldDef[];
   const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
   async function render(tiers: Record<string, unknown>[] | null, extra: Record<string, unknown> = {}) {
     await act(async () => {
@@ -44,10 +45,10 @@ describe("큰 값 저장 경고", () => {
     await act(async () => { button.click(); await settle(); });
   }
   beforeEach(() => {
-    container = document.createElement("div"); document.body.append(container); root = createRoot(container); saves = [];
+    container = document.createElement("div"); document.body.append(container); root = createRoot(container); saves = []; fieldDefs = fields;
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => ({ ok: true, json: async () => ({ success: true, data: String(url).includes("fields") ? fields : {} }) })));
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => ({ ok: true, json: async () => ({ success: true, data: String(url).includes("fields") ? fieldDefs : {} }) })));
   });
   afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -95,12 +96,12 @@ describe("큰 값 저장 경고", () => {
     expect(saves).toHaveLength(1);
   });
 
-  it("Esc 는 취소다 — 뒤의 상세창까지 닫히지 않게 바깥으로 넘기지 않는다", async () => {
+  it("Esc 는 취소다 — 초점이 창 밖으로 빠졌어도 닫히고, 뒤의 상세창까지 닫히지 않게 바깥으로 넘기지 않는다", async () => {
     await render([{ id: "one", label: "1차", 요율: 30 }]);
     await edit("환급액 비율", "300");
     const outer = vi.fn();
     document.addEventListener("keydown", outer);
-    await act(async () => { dialog()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await settle(); });
+    await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await settle(); });
     document.removeEventListener("keydown", outer);
     expect(outer).not.toHaveBeenCalled();
     expect(dialog()).toBeNull();
@@ -108,13 +109,35 @@ describe("큰 값 저장 경고", () => {
     expect(shown("환급액 비율")).toBe("30%");
   });
 
-  it("창이 떠 있는 동안 새 값이 들어오면 그 위에 이번 칸만 얹어 저장한다", async () => {
-    await render([{ id: "one", label: "1차", 요율: 30, 메모: "옛" }]);
+  it("창이 떠 있는 동안 저장된 값이 바뀌면 「그래도 저장」을 눌러도 덮어쓰지 않고 다시 입력하라고 알린다", async () => {
+    // 같은 id 가 둘인 옛 자료에서도 다른 차수에 섞이지 않는다. 카드는 최신 차수가 위라 첫 칸은 2차다.
+    const tiers = (memo: string) => [{ id: "dup", label: "1차", 요율: 10, 메모: memo }, { id: "dup", label: "2차", 요율: 20 }];
+    await render(tiers("옛"));
     await edit("환급액 비율", "300");
-    await render([{ id: "one", label: "1차", 요율: 30, 메모: "남이 고침" }]);
-    expect(dialog()?.textContent).toContain("300%");
+    await render(tiers("남이 고침"));
     await press("그래도 저장");
-    expect(JSON.parse(saves[0].raw)[0]).toMatchObject({ 요율: 300, 메모: "남이 고침" });
+    expect(saves).toEqual([]);
+    expect(dialog()).toBeNull();
+    expect(document.body.textContent).toContain("자료가 바뀌어 저장하지 않았습니다");
+    expect(shown("환급액 비율")).toBe("20%");
+  });
+
+  it("값이 그대로인 새로 그리기 뒤에는 「그래도 저장」이 그대로 저장한다", async () => {
+    await render([{ id: "one", label: "1차", 요율: 30 }]);
+    await edit("환급액 비율", "300");
+    await render([{ id: "one", label: "1차", 요율: 30 }], { row: { base: 1 } });
+    await press("그래도 저장");
+    expect(JSON.parse(saves[0].raw)[0].요율).toBe(300);
+  });
+
+  it("자동 계산은 큰 값을 채우지 않는다 — 열자마자 창이 뜨거나 「취소」해도 다시 뜨지 않는다", async () => {
+    fieldDefs = [{ key: "성공보수총액", label: "성공보수", type: "number" }, { key: "컨설턴트수수료", label: "컨설턴트 수수료", type: "number" }];
+    const row = { base: 100, fee: 30 };
+    await render([{ id: "one", label: "1차", 성공보수총액: 15_000_000_000, 컨설턴트수수료: null }], { row });
+    expect(dialog()).toBeNull();
+    expect(saves).toEqual([]);
+    await render([{ id: "one", label: "1차", 성공보수총액: 1_000_000, 컨설턴트수수료: null }], { row });
+    expect(JSON.parse(saves[0].raw)[0].컨설턴트수수료).toBeGreaterThan(0);
   });
 
   it("저장 안 한 첫 칸 초안에서도 같은 순서로 묻고, 취소하면 초안으로 남는다", async () => {

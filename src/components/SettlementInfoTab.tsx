@@ -62,7 +62,7 @@ import { appendFieldOption, setFieldOptionColorDef } from "./field-option-append
 import { splitHiddenFields, mergeHiddenFields, hiddenFieldConflictKind } from "./hidden-fields-merge";
 import { FeeBasisNote, feeBasisNoteOf, type FeeBasisNoteResult } from "./fee-basis-display";
 import { splitVatLabel, type VatTag } from "./vat-label";
-import { newLargeValues, rebaseTierEdit, type LargeValueItem } from "./large-value-guard";
+import { newLargeValues, type LargeValueItem } from "./large-value-guard";
 import { LargeValueDialog } from "./LargeValueDialog";
 import {
   CONTRACT_AMOUNT_TIER_KEY,
@@ -821,12 +821,16 @@ export default function SettlementInfoTab({
     if (!largePending) return;
     if (readOnly) { cancelLargeSave(); return; }
     const { base, next, editIntent } = largePending;
-    // 창이 떠 있는 동안 서버 값이 새로 들어왔으면 그 위에 이번에 바꾼 칸만 얹는다. 저장 안 한 초안은 덮을 값이 없다.
-    const merged = tiersRef.current === next || unsavedFirstTierDraft ? next : rebaseTierEdit(base, next, tiersRef.current);
+    // 창이 떠 있는 동안 저장된 차수가 바뀌었으면 저장하지 않는다 — 옛 묶음을 보내면 남이 고친 칸·지운 차수를 되돌린다.
+    if (JSON.stringify(settledTiersRef.current) !== JSON.stringify(base)) {
+      cancelLargeSave();
+      showNotice("확인하는 사이 이 사업장의 자료가 바뀌어 저장하지 않았습니다. 바뀐 내용을 보고 다시 입력해 주세요.", "다시 입력해 주세요");
+      return;
+    }
     setLargePending(null);
-    replaceTiers(merged);
-    persist(merged, editIntent, true);
-  }, [largePending, readOnly, cancelLargeSave, unsavedFirstTierDraft, replaceTiers, persist]);
+    replaceTiers(next);
+    persist(next, editIntent, true);
+  }, [largePending, readOnly, cancelLargeSave, replaceTiers, persist, showNotice]);
 
   // 칸 정의(컬럼 추가·종류 변경·삭제)를 바꾼 뒤 차수에도 칸 모양을 맞춰 저장한다.
   //   저장 안 한 첫 칸 초안은 사람이 값을 넣은 적이 없으니 화면만 맞추고, 정산 저장·계약 줄 만들기는 부르지 않는다.
@@ -907,12 +911,13 @@ export default function SettlementInfoTab({
 
       let fee = t[consultFeeField.key];
       const updated: TierData = { ...t };
+      let filled = false;
 
       const tierRate = rateForTier(t);
       if (tierRate !== null && (fee === null || fee === undefined || fee === "")) {
         fee = Math.round(successNum * tierRate);
         updated[consultFeeField.key] = fee;
-        changed = true;
+        filled = true;
       }
 
       const feeNum = typeof fee === "number" ? fee : Number(fee || 0);
@@ -920,7 +925,7 @@ export default function SettlementInfoTab({
         const cur = updated[revenueVatField.key];
         if (cur === null || cur === undefined || cur === "") {
           updated[revenueVatField.key] = Math.round(successNum - (isFinite(feeNum) ? feeNum : 0));
-          changed = true;
+          filled = true;
         }
       }
 
@@ -931,10 +936,13 @@ export default function SettlementInfoTab({
             ? (updated[revenueVatField!.key] as number)
             : Math.round(successNum - (isFinite(feeNum) ? feeNum : 0));
           updated[revenueNetField.key] = Math.round(vat / 1.1);
-          changed = true;
+          filled = true;
         }
       }
 
+      // 큰 값은 저절로 채우지 않는다 — 경고 창을 「취소」해도 이 계산이 다시 채워 창이 끝없이 뜬다. 사람이 직접 넣을 때 묻는다.
+      if (!filled || newLargeValues([t], [updated], fields).length > 0) return t;
+      changed = true;
       return updated;
     });
     if (changed) {
@@ -942,7 +950,7 @@ export default function SettlementInfoTab({
       replaceTiers(next);
       if (saveResetRevision === undefined) persist(next);
     }
-  }, [successField, consultFeeField, revenueVatField, revenueNetField, rateForTier, feeContextFor, tiers, persist, unsavedFirstTierDraft, replaceTiers, saveResetRevision]);
+  }, [successField, consultFeeField, revenueVatField, revenueNetField, rateForTier, feeContextFor, tiers, persist, unsavedFirstTierDraft, replaceTiers, saveResetRevision, fields]);
 
   const updateField = useCallback((idx: number, key: string, value: string | number | null) => {
     if (!fieldsLoaded) { resetTiersFromSaved(); return; }
@@ -1083,6 +1091,8 @@ export default function SettlementInfoTab({
     persist(result.persist);
     // 빈 목록을 보낸 직후에도 표시된 새 초안은 아직 저장된 금액이 없다. 부모 조회 응답 전의 첫 입력도 기록한다.
     if (result.isDraft) tierShapesRef.current = snapshotPersistedTiers(result.display.map(tier => ({ id: tier.id })));
+    // 큰 값 경고를 「취소」하면 이 새 초안으로 돌아온다(저장이 막혀 원래 차수로 되돌린 때는 그대로 둔다).
+    if (result.isDraft && tiersRef.current === result.display) settledTiersRef.current = result.display;
   }, [pendingDeleteTier, persist, fields, ensureFirstTier, replaceTiers, fieldsLoaded, readOnly, resetTiersFromSaved]);
 
   // 정산 컬럼 편집 — prompt 대신 위들리 디자인 모달

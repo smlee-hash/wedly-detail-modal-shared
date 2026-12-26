@@ -12,7 +12,7 @@ export const LARGE_RATE_PERCENT = 100;
 export const LARGE_AMOUNT_WON = 10_000_000_000;
 
 export type LargeValueKind = "rate" | "amount";
-export type LargeValueItem = { tierId: string; tierIndex: number; key: string; label: string; kind: LargeValueKind; value: number };
+export type LargeValueItem = { tierIndex: number; key: string; label: string; kind: LargeValueKind; value: number };
 
 function numberOf(value: unknown): number | null {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
@@ -38,39 +38,23 @@ export function largeValueText(kind: LargeValueKind, value: number): string {
   return `${value.toLocaleString("ko-KR", { maximumFractionDigits: 6 })}${kind === "rate" ? "%" : "원"}`;
 }
 
-/** 저장된 차수(saved)와 저장하려는 차수(next)를 id 로 맞춰, 새로 큰 값이 된 칸을 찾는다. */
+/** 저장된 차수(saved)와 저장하려는 차수(next)를 맞춰, 새로 큰 값이 된 칸을 찾는다. */
 export function newLargeValues(saved: TierData[], next: TierData[], fields: FieldDef[]): LargeValueItem[] {
-  const before = new Map(saved.map((t) => [t.id, t]));
-  return next.flatMap((tier, tierIndex) => fields.flatMap((field) => {
-    // 수식 칸의 계산값은 저장하지 않는다. 사람이 직접 고친 값(_ovr_)만 저장된다.
-    const key = field.type === "formula" ? overrideKeyOf(field.key) : field.key;
-    const kind = largeValueKind(field, tier[key]);
-    if (!kind) return [];
-    const value = numberOf(tier[key])!;
-    if (numberOf(before.get(tier.id)?.[key]) === value) return [];
-    return [{ tierId: tier.id, tierIndex, key, label: field.label, kind, value }];
-  }));
+  return next.flatMap((tier, tierIndex) => {
+    const before = savedTierOf(saved, tier, tierIndex);
+    return fields.flatMap((field) => {
+      // 수식 칸의 계산값은 저장하지 않는다. 사람이 직접 고친 값(_ovr_)만 저장된다.
+      const key = field.type === "formula" ? overrideKeyOf(field.key) : field.key;
+      const kind = largeValueKind(field, tier[key]);
+      if (!kind) return [];
+      const value = numberOf(tier[key])!;
+      return numberOf(before?.[key]) === value ? [] : [{ tierIndex, key, label: field.label, kind, value }];
+    });
+  });
 }
 
-/**
- * 경고 창이 떠 있는 동안 서버에서 새 차수가 들어왔을 때, 이번에 바꾼 칸(base → next)만 새 차수(current) 위에 얹는다.
- * 창을 열 때의 묶음을 통째로 보내면 그사이 남이 고친 칸을 옛 값으로 덮는다.
- */
-export function rebaseTierEdit(base: TierData[], next: TierData[], current: TierData[]): TierData[] {
-  const before = new Map(base.map((t) => [t.id, t]));
-  const after = new Map(next.map((t) => [t.id, t]));
-  const currentIds = new Set(current.map((t) => t.id));
-  const merged = current.map((tier) => {
-    const b = before.get(tier.id);
-    const n = after.get(tier.id);
-    if (!b || !n) return tier;
-    const out: TierData = { ...tier };
-    for (const key of new Set([...Object.keys(b), ...Object.keys(n)])) {
-      if (Object.is(b[key], n[key])) continue;
-      if (key in n) out[key] = n[key];
-      else delete out[key];
-    }
-    return out;
-  });
-  return [...merged, ...next.filter((t) => !before.has(t.id) && !currentIds.has(t.id))];
+/** 차수는 id 로 맞춘다. 같은 id 가 둘 이상인 옛 자료는 어느 쪽인지 id 로 알 수 없어 자리로 맞춘다. */
+function savedTierOf(saved: TierData[], tier: TierData, index: number): TierData | undefined {
+  const same = saved.filter((t) => t.id === tier.id);
+  return same.length > 1 ? saved[index] : same[0];
 }

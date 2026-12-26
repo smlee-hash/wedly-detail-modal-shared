@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FieldDef, TierData } from "@wedly/ui-shared";
-import { largeValueKind, largeValueText, newLargeValues, rebaseTierEdit } from "./large-value-guard";
+import { largeValueKind, largeValueText, newLargeValues } from "./large-value-guard";
 
 const fields: FieldDef[] = [
   { key: "환급액", label: "국세환급액", type: "number" },
@@ -50,21 +50,13 @@ describe("이번에 바뀐 큰 값만 묻는다", () => {
     expect(newLargeValues(saved, [saved[1]], fields)).toEqual([]);
     expect(newLargeValues(saved, [...saved, tier("c", { 요율: 101 })], fields).map((i) => [i.tierIndex, i.key])).toEqual([[2, "요율"]]);
   });
+  it("같은 id 가 둘인 옛 자료는 자리로 맞춘다 — 앞 차수의 저장된 큰 값을 다시 묻지 않고, 어느 쪽을 고쳐도 찾는다", () => {
+    const saved = [tier("dup", { 환급액: 20_000_000_000, 요율: 10 }), tier("dup", { 환급액: 1, 요율: 20 })];
+    expect(newLargeValues(saved, [saved[0], tier("dup", { 환급액: 1, 요율: 20, 메모: "새 메모" })], fields)).toEqual([]);
+    expect(newLargeValues(saved, [saved[0], tier("dup", { 환급액: 1, 요율: 300 })], fields).map((i) => [i.tierIndex, i.key])).toEqual([[1, "요율"]]);
+    expect(newLargeValues(saved, [tier("dup", { 환급액: 20_000_000_000, 요율: 300 }), saved[1]], fields).map((i) => [i.tierIndex, i.key])).toEqual([[0, "요율"]]);
+  });
   it("수식 칸에 남은 옛 계산값은 저장 대상이 아니라 보지 않는다", () => {
     expect(newLargeValues([], [tier("a", { 예상: 99_000_000_000 })], fields)).toEqual([]);
-  });
-});
-
-describe("창이 떠 있는 동안 새 값이 들어온 뒤의 저장", () => {
-  it("이번에 바꾼 칸만 새 값 위에 얹는다 — 남이 고친 칸과 새 차수를 옛 값으로 덮지 않는다", () => {
-    const base = [tier("a", { 요율: 30, 메모: "옛", _ovr_예상: 5 })];
-    const next = [tier("a", { 요율: 300, 메모: "옛" })];
-    const current = [tier("a", { 요율: 30, 메모: "남이 고침", _ovr_예상: 5 }), tier("b", { 요율: 10 })];
-    expect(rebaseTierEdit(base, next, current)).toEqual([tier("a", { 요율: 300, 메모: "남이 고침" }), tier("b", { 요율: 10 })]);
-  });
-  it("이번에 새로 넣은 차수는 뒤에 붙고, 그사이 지워진 차수는 되살리지 않는다", () => {
-    const base = [tier("a", { 요율: 1 }), tier("b", { 요율: 2 })];
-    const next = [tier("a", { 요율: 300 }), tier("b", { 요율: 2 }), tier("c", { 요율: 200 })];
-    expect(rebaseTierEdit(base, next, [tier("b", { 요율: 2 })]).map((t) => t.id)).toEqual(["b", "c"]);
   });
 });
