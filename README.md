@@ -86,6 +86,15 @@ import { DetailModal } from "@wedly/detail-modal-shared";
 - 컬럼 순서·숨김·섹션 매핑·스코어카드 등 화면 설정은 **이름표 단위로 별도 저장**
 - 행 데이터(미팅·정산·컬럼 값)는 **같은 DB 공유**
 
+## 새 화면 부품은 고정 입구에서 가져온다
+
+디자인 시스템 부품은 `@wedly/ui-shared/design/<역할>` 로만 가져온다(예: `@wedly/ui-shared/design/data-table`). 디자인 키트가 바뀌어도 이 이름은 그대로다.
+
+- 감싸개·스타일·표식은 앱이 이미 갖고 있다. 이 꾸러미에서 다시 감싸거나 스타일을 불러오지 않는다.
+- 키트 내부 폴더(`@wedly/ui-shared/boardui/*`·`@wedly/ui-shared/sources/*`)는 직접 가져오지 않는다. 린트 규칙 `no-shared-deep-import`(`@wedly/eslint-plugin`)가 막는다.
+- 유료(Pro) 부품은 이 꾸러미에 넣지 않는다.
+- 이미 있는 화면은 그대로 둔다. 새로 만드는 화면부터 따른다.
+
 ## 위들리 디자인 토큰
 
 부품은 위들리 디자인 토큰 클래스(예: `bg-wedly-accent`, `border-wedly-bd`)를 사용합니다.
