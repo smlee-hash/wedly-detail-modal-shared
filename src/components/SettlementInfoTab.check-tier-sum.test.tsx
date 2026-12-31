@@ -12,6 +12,7 @@ const CONSULTANT = "[컨설턴트]_수수료";
 const WEDLY = "[위들리]_수수료";
 const HIVE = "[하이브]_계약금_수수료";
 const CONFLICT = "검사_충돌_수수료";
+const TABLE = "검사_기준표_수수료";
 const literal = (value: number) => [{ op: "+" as const, unit: "number" as const, value }];
 const formula = (key: string, label: string) =>
   ({ key, label, type: "formula", formula: [{ op: "+", unit: "number", value: 999_999 }] }) as FieldDef;
@@ -26,6 +27,10 @@ const fields: FieldDef[] = [
     { leftKey: "kind", op: "eq", right: { kind: "text", value: "conflict" }, formula: literal(200_000) },
     { leftKey: "kind", op: "eq", right: { kind: "text", value: "normal" }, formula: literal(50_000) },
   ] } },
+  // 정산 기준표 칸 — 조건 칸이 비면 화면이 스스로 「확인 필요」로 막는다(빈 차수는 늘 여기에 걸린다).
+  { key: TABLE, label: "검사 기준표 수수료", type: "formula", conditional: { match: "exactlyOne", rules: [
+    { basisRow: 1, gid: "row1", clauses: [{ leftKey: "kind", op: "eq", right: { kind: "text", value: "normal" } }], formula: literal(70_000) },
+  ] } } as FieldDef,
 ];
 const cards: ScoreCardDef[] = [
   { id: "contract-amount", label: "계약금 총액", color: "gray", formula: { plus: ["계약금"], minus: [] } },
@@ -35,6 +40,7 @@ const cards: ScoreCardDef[] = [
   { id: "net", label: "검사 계약금 순액", color: "gray", formula: { plus: ["계약금"], minus: [CONSULTANT] } },
   { id: "mixed-a", label: "검사 혼합 앞", color: "gray", formula: { plus: [CONSULTANT, CONFLICT], minus: [] } },
   { id: "mixed-b", label: "검사 혼합 뒤", color: "gray", formula: { plus: [CONFLICT], minus: [CONSULTANT] } },
+  { id: "table", label: "검사 기준표", color: "gray", formula: { plus: [TABLE], minus: [] } },
 ];
 const AT = "2026-12-14T00:00:00.000Z";
 const checkTier = (id: string, label: string, 계약금: number): TierData => ({
@@ -59,9 +65,9 @@ describe("확인 필요 차수가 섞인 합계 카드", () => {
   afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
   let n = 0;
-  async function render(rows: TierData[]) {
+  async function render(rows: TierData[], extra: Partial<ComponentProps<typeof SettlementInfoTab>> = {}) {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => ({ ok: true, json: async () => ({ success: true, data: String(url).includes("fields") ? fields : { contractCards: cards } }) })));
-    const props = { rawValue: JSON.stringify(rows), onSave: vi.fn(), storagePrefix: "contract", fieldsApiPath: `/cts-fields-${++n}`, configApiPath: `/cts-config-${n}`, defaultScoreCards: cards, readOnly: true } as ComponentProps<typeof SettlementInfoTab>;
+    const props = { rawValue: JSON.stringify(rows), onSave: vi.fn(), storagePrefix: "contract", fieldsApiPath: `/cts-fields-${++n}`, configApiPath: `/cts-config-${n}`, defaultScoreCards: cards, readOnly: true, ...extra } as ComponentProps<typeof SettlementInfoTab>;
     await act(async () => { root.render(<SettlementInfoTab {...props} />); await new Promise((resolve) => setTimeout(resolve, 15)); });
   }
   const cardOf = (label: string) => {
@@ -117,6 +123,49 @@ describe("확인 필요 차수가 섞인 합계 카드", () => {
     expect(noteOf("검사 계약금 순액")).toBe("확인 필요 차수 1개 제외");
     expect(totalOf("[컨설턴트] 계약금 수수료")).toBe("-");
     expect(totalOf("계약금 총액")).toBe("1,000,000원");
+  });
+
+  // 노션 40f7 9회차(이아영 2026-12-30 답 3번) — 모든 칸이 빈 카드는 차수로 세지 않는다.
+  //   저장한 계약이 없는 회사의 첫 칸 초안은 「0개 차수」인데 카드마다 「확인 필요 차수 1개 제외」가 붙었다.
+  it("저장한 차수가 없는 회사의 첫 칸 초안은 확인 필요 차수로 세지 않는다", async () => {
+    await render([], { ensureFirstTier: true });
+    expect(host.textContent).toContain("0개 차수");
+    expect(totalOf("검사 기준표")).toBe("-");
+    for (const { label } of cards) expect(noteOf(label)).toBeNull();
+  });
+
+  it("저장한 1차가 비어 확인 필요면 종전처럼 뺀 차수로 알린다", async () => {
+    await render([{ id: "a", label: "1차", 계약금: 1_000_000 }], { ensureFirstTier: true });
+    expect(host.textContent).toContain("1개 차수");
+    expect(totalOf("검사 기준표")).toBe("-");
+    expect(noteOf("검사 기준표")).toBe("확인 필요 차수 1개 제외");
+  });
+
+  it("저장돼 있어도 모든 칸이 빈 차수는 차수 수와 뺀 차수 수에 넣지 않는다", async () => {
+    await render([{ id: "a", label: "1차", 계약금: "", _fr_계약금: AT } as unknown as TierData], { ensureFirstTier: true });
+    expect(host.textContent).toContain("0개 차수");
+    for (const { label } of cards) expect(noteOf(label)).toBeNull();
+
+    await render([{ id: "a", label: "1차", kind: "normal", 계약금: 1_000_000 }, { id: "b", label: "2차" }]);
+    expect(host.textContent).toContain("1개 차수");
+    expect(totalOf("검사 기준표")).toBe("70,000원");
+    expect(noteOf("검사 기준표")).toBeNull();
+  });
+
+  it("칸 목록을 불러오는 중이거나 못 불러오면 저장된 차수를 0개로 보이지 않는다", async () => {
+    const rows = JSON.stringify([{ id: "a", label: "1차", 계약금: 1_000_000 }]);
+    const mountWith = async (fieldsReply: () => Promise<unknown>) => {
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => String(url).includes("fields")
+        ? fieldsReply()
+        : { ok: true, json: async () => ({ success: true, data: { contractCards: cards } }) }));
+      const props = { rawValue: rows, onSave: vi.fn(), storagePrefix: "contract", fieldsApiPath: `/cts-fields-${++n}`, configApiPath: `/cts-config-${n}`, defaultScoreCards: cards, readOnly: true, ensureFirstTier: true } as ComponentProps<typeof SettlementInfoTab>;
+      await act(async () => { root.render(<SettlementInfoTab {...props} />); await new Promise((resolve) => setTimeout(resolve, 15)); });
+    };
+    await mountWith(() => new Promise(() => {}));
+    expect(host.textContent).toContain("1개 차수 · 불러오는 중");
+    await mountWith(async () => ({ ok: false, status: 500, json: async () => ({}) }));
+    expect(host.textContent).toContain("1개 차수");
+    expect(host.textContent).not.toContain("0개 차수");
   });
 
   it("확인 필요 차수가 없으면 종전과 같다", async () => {

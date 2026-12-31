@@ -1753,6 +1753,9 @@ export default function SettlementInfoTab({
   const tiersInActive = useMemo(() => tiersInSubSection(activeSubFilter), [tiersInSubSection, activeSubFilter]);
   // 저장 전 첫 칸 초안의 id — 카드에 「저장 전」을 붙이고 위쪽 「N개 차수」에서 뺀다(NO.842 이아영 2026-12-16).
   const draftTierId = unsavedFirstTierDraft ? (tiers[0]?.id ?? null) : null;
+  // 「확인 필요 차수 N개 제외」의 N — 저장 전 첫 칸 초안은 차수가 아니므로 세지 않는다(노션 40f7 9회차, 2026-12-30).
+  const excludedTierCount = (card: ScoreCardDef, subId?: string): number =>
+    savedTierCount([...checkTiersIn(card, subId).tiers], draftTierId);
   const activeSubLabel = isUnifiedTab
     ? "전체 합계"
     : (subSectionsSafe.find((s) => s.id === activeSubSectionId)?.label || "이 세부 섹션");
@@ -1947,7 +1950,7 @@ export default function SettlementInfoTab({
             const colors = SCORECARD_COLOR_CLASSES[card.color];
             const value = evalCardIn(card, activeSubFilter);
             const empty = cardIsEmpty(card, activeSubFilter); // NO.132 — 더할 값이 없으면 '-'
-            const excluded = typeof value === "number" || isCheckTierBlock(value) ? checkTiersIn(card, activeSubFilter).tiers.size : 0;
+            const excluded = typeof value === "number" || isCheckTierBlock(value) ? excludedTierCount(card, activeSubFilter) : 0;
             return (
               <div key={card.id} className={`rounded-xl ${colors.bg} px-3 py-2.5`}>
                 <p className={`text-[10px] font-bold ${colors.labelText}`}>{renderScoreCardTitle(card.label)}</p>
@@ -1989,7 +1992,7 @@ export default function SettlementInfoTab({
                       const colors = SCORECARD_COLOR_CLASSES[card.color];
                       const value = evalCardIn(card, sub.id);
                       const empty = cardIsEmpty(card, sub.id); // NO.132 — 더할 값이 없으면 '-'
-                      const excluded = typeof value === "number" || isCheckTierBlock(value) ? checkTiersIn(card, sub.id).tiers.size : 0;
+                      const excluded = typeof value === "number" || isCheckTierBlock(value) ? excludedTierCount(card, sub.id) : 0;
                       return (
                         <div key={card.id} className={`rounded-lg ${colors.bg} px-2 py-1.5`}>
                           <p className={`text-[10px] font-medium ${colors.labelText}`}>{renderScoreCardTitle(card.label)}</p>
