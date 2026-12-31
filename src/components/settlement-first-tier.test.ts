@@ -193,7 +193,20 @@ describe("isSameTierValue — 값이 실제로 바뀌었는지", () => {
 });
 
 describe("savedTierCount — 위쪽 「N개 차수」는 저장된 차수만 센다", () => {
-  const tier = (id: string): TierData => ({ id, label: "" } as TierData);
+  const tier = (id: string): TierData => ({ id, label: "", 계약금: 1000000 } as TierData);
+  it("저장돼 있어도 모든 칸이 빈 차수는 세지 않는다 — 번호·이름표·밑줄 표식만 있는 카드", () => {
+    const blank = { id: "b", label: "2차", 계약금: "", 계약일: null, 메모: " ", _fr_계약금: "2026-12-29T00:00:00.000Z" } as TierData;
+    expect(savedTierCount([tier("a"), blank], null)).toBe(1);
+    expect(savedTierCount([blank], null)).toBe(0);
+  });
+  it("칸이 하나도 실리지 않은 차수는 칸 목록을 못 받은 것이라 비었다고 보지 않고 센다", () => {
+    expect(savedTierCount([{ id: "a", label: "1차", _fr_계약금: "2026-12-29T00:00:00.000Z" } as TierData], null)).toBe(1);
+    expect(savedTierCount([{ id: "draft", label: "1차" } as TierData], "draft")).toBe(0);
+  });
+  it("0 과 수식 칸 수동 수정값(_ovr_)은 값이라 그 차수를 센다", () => {
+    expect(savedTierCount([{ id: "z", label: "", 계약금: 0 } as TierData], null)).toBe(1);
+    expect(savedTierCount([{ id: "o", label: "", _ovr_순액: 700000 } as TierData], null)).toBe(1);
+  });
   it("저장 전 첫 칸 초안 한 장뿐이면 0개다", () => {
     expect(savedTierCount([tier("draft")], "draft")).toBe(0);
   });

@@ -6,7 +6,7 @@
  * 빈 카드로 되살아나지 않게 한다. 정부 계약·정산 탭만 ensureFirstTier 로 빈 목록도 첫 칸을 보여 준다.
  * 그 첫 칸은 저장하지 않은 초안이다 — 열기·칸 불러오기·새로고침에서는 쓰지 않는다.
  */
-import { parseTiers, type FieldDef, type TierData } from "@wedly/ui-shared";
+import { TIER_OVERRIDE_PREFIX, parseTiers, type FieldDef, type TierData } from "@wedly/ui-shared";
 import { carryFeeInputMeta } from "./fee-input-rules";
 
 /** 명시적 빈 목록인가 — `[]` 또는 JSON `"[]"`. 빈 글자·null 은 여기 넣지 않는다(없는 값). */
@@ -82,13 +82,26 @@ export function isUnsavedFirstTierDraft(raw: unknown, ensureFirstTier = false): 
   return persistedTierCount(raw) === 0;
 }
 
+const isBlankTierValue = (v: unknown): boolean =>
+  v == null || (typeof v === "string" ? v.trim() === "" : typeof v === "object" && Object.keys(v).length === 0);
+
 /**
- * 위쪽 「N개 차수」에 셀 차수 수 — 저장 전 첫 칸 초안(draftTierId)은 빼고 센다.
- * 하위 탭 묶음처럼 초안이 들어 있지 않은 목록은 그대로 센다. NO.842 이아영 2026-12-16.
+ * 모든 칸이 빈 차수인가 — 번호·이름표·밑줄(_) 표식 칸만 있는 카드는 계약·정산 차수로 세지 않는다(노션 40f7, 이아영 2026-12-30).
+ * 0 은 값이고, 수식 칸 수동 수정값(_ovr_*)도 값이다. ERP contract-date-autofill.ts 의 isEmptyTierCard 와 같은 기준.
+ * 칸이 하나도 실리지 않은 차수는 칸 목록을 아직 못 받은 것(parseTiers 는 목록에 없는 값을 싣지 않는다) — 비었다고 단정하지 않는다.
+ */
+function isBlankTier(tier: TierData): boolean {
+  const values = Object.entries(tier).filter(([key]) =>
+    key !== "id" && key !== "label" && (!key.startsWith("_") || key.startsWith(TIER_OVERRIDE_PREFIX)));
+  return values.length > 0 && values.every(([, value]) => isBlankTierValue(value));
+}
+
+/**
+ * 「N개 차수」·「확인 필요 차수 N개 제외」에 셀 차수 수 — 저장 전 첫 칸 초안(draftTierId)과 모든 칸이 빈 차수는 빼고 센다.
+ * 하위 탭 묶음처럼 초안이 들어 있지 않은 목록도 같은 기준이다. NO.842 이아영 2026-12-16 · 노션 40f7 이아영 2026-12-30.
  */
 export function savedTierCount(tiers: readonly TierData[], draftTierId: string | null): number {
-  if (draftTierId == null) return tiers.length;
-  return tiers.filter((t) => t.id !== draftTierId).length;
+  return tiers.filter((t) => t.id !== draftTierId && !isBlankTier(t)).length;
 }
 
 /** 열기·불러오기 — 표시만. 저장 값은 만들지 않는다. */
