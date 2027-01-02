@@ -53,6 +53,8 @@ import { buildCondTargets } from "./cond-targets-helpers";
 import { typeChangeNeedsSave } from "./type-change-save";
 import { appendFieldOption } from "./field-option-append";
 import { splitHiddenFields, mergeHiddenFields } from "./hidden-fields-merge";
+import { newLargeValues, type LargeValueItem } from "./large-value-guard";
+import { LargeValueDialog } from "./LargeValueDialog";
 
 type RowData = Record<string, string | number | boolean | null>;
 
@@ -336,20 +338,19 @@ export default function SettlementInfoTab({
     if (!subSectionDeleteConfirm || !onUpdateSubSections) return;
     const deletingId = subSectionDeleteConfirm.id;
     const remaining = subSectionsSafe.filter((s) => s.id !== deletingId);
-    setTiers((prev) => {
-      const moved = prev.map((t) => {
-        if (t._subSectionId === deletingId) {
-          const copy = { ...t };
-          delete copy._subSectionId;
-          return copy;
-        }
-        return t;
-      });
-      persistRef.current?.(moved);
-      return moved;
+    const moved = tiersRef.current.map((t) => {
+      if (t._subSectionId === deletingId) {
+        const copy = { ...t };
+        delete copy._subSectionId;
+        return copy;
+      }
+      return t;
     });
+    replaceTiers(moved);
+    persistRef.current?.(moved);
     onUpdateSubSections(remaining);
     setSubSectionDeleteConfirm(null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- replaceTiers 는 아래에서 만드는 고정 함수다
   }, [subSectionDeleteConfirm, onUpdateSubSections, subSectionsSafe]);
   // 편집 모드를 끄면 펼쳐둔 인라인 편집 바도 함께 닫는다.
   useEffect(() => {
@@ -384,6 +385,17 @@ export default function SettlementInfoTab({
   const [fields, setFields] = useState<FieldDef[]>([]);
   const [tiers, setTiers] = useState<TierData[]>(() => parseTiers(rawValue, []));
   const [fieldsLoaded, setFieldsLoaded] = useState(false);
+  // 연속 입력이 와도 항상 가장 최근 차수에서 다음 값을 계산한다. 모든 차수 교체는 replaceTiers 를 거친다.
+  const tiersRef = useRef(tiers);
+  const replaceTiers = useCallback((next: TierData[]) => {
+    tiersRef.current = next;
+    setTiers(next);
+  }, []);
+  // 마지막으로 불러오거나 저장으로 넘긴 차수 — 큰 값 경고가 「이번에 바뀐 값」을 가르고, 취소하면 이 모양으로 되돌린다.
+  const settledTiersRef = useRef(tiers);
+  const [largePending, setLargePending] = useState<
+    { base: TierData[]; next: TierData[]; items: LargeValueItem[] } | null
+  >(null);
   // ERP 가 설정한 스코어카드 제목 + 합산 소스 컬럼을 미러 (편집은 ERP 에서만)
   const [cardLabels, setCardLabels] = useState({
     refund: "총 환급금", success: "성공보수 총액", fee: "컨설턴트 수수료 총액", revenue: "매출",
@@ -579,12 +591,48 @@ export default function SettlementInfoTab({
   }, [fieldsApiPath]);
 
   useEffect(() => {
-    setTiers(parseTiers(rawValue, fields));
-  }, [rawValue, fields]);
+    const loaded = parseTiers(rawValue, fields);
+    settledTiersRef.current = loaded;
+    replaceTiers(loaded);
+  }, [rawValue, fields, replaceTiers]);
 
-  const persist = useCallback((next: TierData[]) => {
+  // largeConfirmed 는 큰 값 경고 창에서 「그래도 저장」을 누른 저장에만 참이다.
+  const persist = useCallback((next: TierData[], largeConfirmed = false) => {
+    if (!largeConfirmed) {
+      const items = newLargeValues(settledTiersRef.current, next, fields);
+      if (items.length > 0) {
+        setLargePending({ base: settledTiersRef.current, next, items });
+        return;
+      }
+    }
+    settledTiersRef.current = next;
     onSave(JSON.stringify(next));
-  }, [onSave]);
+  }, [onSave, fields]);
+  // 차수를 바꾸고 저장한다 — 저장(확인 창 포함)은 화면 갱신 함수 밖에서 한 번만 부른다.
+  const commitTiers = useCallback((update: (prev: TierData[]) => TierData[]) => {
+    const next = update(tiersRef.current);
+    replaceTiers(next);
+    persist(next);
+  }, [persist, replaceTiers]);
+
+  const cancelLargeSave = useCallback(() => {
+    setLargePending(null);
+    replaceTiers(settledTiersRef.current);
+  }, [replaceTiers]);
+  const confirmLargeSave = useCallback(() => {
+    if (!largePending) return;
+    if (readOnly) { cancelLargeSave(); return; }
+    const { base, next } = largePending;
+    // 창이 떠 있는 동안 저장된 차수가 바뀌었으면 저장하지 않는다 — 옛 묶음을 보내면 남이 고친 칸·지운 차수를 되돌린다.
+    if (JSON.stringify(settledTiersRef.current) !== JSON.stringify(base)) {
+      cancelLargeSave();
+      showNotice("확인하는 사이 이 사업장의 자료가 바뀌어 저장하지 않았습니다. 바뀐 내용을 보고 다시 입력해 주세요.", "다시 입력해 주세요");
+      return;
+    }
+    setLargePending(null);
+    replaceTiers(next);
+    persist(next, true);
+  }, [largePending, readOnly, cancelLargeSave, replaceTiers, persist, showNotice]);
   // persistRef 동기 — 위에서 정의된 commitSubSectionDelete 가 호이스팅 없이 참조할 수 있게.
   useEffect(() => { persistRef.current = persist; }, [persist]);
 
@@ -632,11 +680,12 @@ export default function SettlementInfoTab({
 
       let fee = t[consultFeeField.key];
       const updated: TierData = { ...t };
+      let filled = false;
 
       if (reversedRate !== null && (fee === null || fee === undefined || fee === "")) {
         fee = Math.round(successNum * reversedRate);
         updated[consultFeeField.key] = fee;
-        changed = true;
+        filled = true;
       }
 
       const feeNum = typeof fee === "number" ? fee : Number(fee || 0);
@@ -644,7 +693,7 @@ export default function SettlementInfoTab({
         const cur = updated[revenueVatField.key];
         if (cur === null || cur === undefined || cur === "") {
           updated[revenueVatField.key] = Math.round(successNum - (isFinite(feeNum) ? feeNum : 0));
-          changed = true;
+          filled = true;
         }
       }
 
@@ -655,20 +704,23 @@ export default function SettlementInfoTab({
             ? (updated[revenueVatField!.key] as number)
             : Math.round(successNum - (isFinite(feeNum) ? feeNum : 0));
           updated[revenueNetField.key] = Math.round(vat / 1.1);
-          changed = true;
+          filled = true;
         }
       }
 
+      // 큰 값은 저절로 채우지 않는다 — 경고 창을 「취소」해도 이 계산이 다시 채워 창이 끝없이 뜬다. 사람이 직접 넣을 때 묻는다.
+      if (!filled || newLargeValues([t], [updated], fields).length > 0) return t;
+      changed = true;
       return updated;
     });
     if (changed) {
-      setTiers(next);
+      replaceTiers(next);
       persist(next);
     }
-  }, [successField, consultFeeField, revenueVatField, revenueNetField, reversedRate, tiers, persist]);
+  }, [successField, consultFeeField, revenueVatField, revenueNetField, reversedRate, tiers, persist, replaceTiers, fields]);
 
   const updateField = useCallback((idx: number, key: string, value: string | number | null) => {
-    setTiers((prev) => {
+    commitTiers((prev) => {
       const next = prev.map((t, i) => i === idx ? { ...t, [key]: value } : t);
       if (successField && key === successField.key) {
         const m = typeof value === "number" ? value : (value === "" || value === null ? null : Number(value));
@@ -712,22 +764,20 @@ export default function SettlementInfoTab({
         }
       }
 
-      persist(next);
       return next;
     });
-  }, [persist, successField, consultFeeField, revenueVatField, revenueNetField, reversedRate]);
+  }, [commitTiers, successField, consultFeeField, revenueVatField, revenueNetField, reversedRate]);
 
   const updateTierLabel = useCallback((idx: number, newLabel: string) => {
-    setTiers((prev) => {
+    commitTiers((prev) => {
       const next = prev.map((t, i) => i === idx ? { ...t, label: newLabel } : t);
-      persist(next);
       return next;
     });
-  }, [persist]);
+  }, [commitTiers]);
 
   // 수식 칸 수동 수정값 저장/해제 — value === null 이면 수식값으로 복원(키 삭제).
   const updateOverride = useCallback((idx: number, fieldKey: string, value: number | null) => {
-    setTiers((prev) => {
+    commitTiers((prev) => {
       const ok = overrideKeyOf(fieldKey);
       const next = prev.map((t, i) => {
         if (i !== idx) return t;
@@ -736,14 +786,13 @@ export default function SettlementInfoTab({
         else copy[ok] = value;
         return copy;
       });
-      persist(next);
       return next;
     });
-  }, [persist]);
+  }, [commitTiers]);
 
   // 세부 섹션 인식 차수 추가 — subSectionId 가 주어지면 그 묶음에 배정, 없으면 옛 동작.
   const addTier = useCallback((subSectionId?: string) => {
-    setTiers((prev) => {
+    commitTiers((prev) => {
       // 같은 세부 섹션 안의 차수 개수로 라벨(1차/2차…) 결정.
       const sameGroupCount = subSectionId
         ? prev.filter((t) => t._subSectionId === subSectionId).length
@@ -751,18 +800,13 @@ export default function SettlementInfoTab({
       const newTier: TierData = makeEmptyTier(sameGroupCount, fields);
       if (subSectionId) newTier._subSectionId = subSectionId;
       const next = [...prev, newTier];
-      persist(next);
       return next;
     });
-  }, [persist, fields]);
+  }, [commitTiers, fields]);
 
   const removeTier = useCallback((idx: number) => {
-    setTiers((prev) => {
-      const next = relabelTiers(prev.filter((_, i) => i !== idx));
-      persist(next);
-      return next;
-    });
-  }, [persist]);
+    commitTiers((prev) => relabelTiers(prev.filter((_, i) => i !== idx)));
+  }, [commitTiers]);
 
   // 정산 컬럼 편집 — prompt 대신 위들리 디자인 모달
   const [fieldEditModal, setFieldEditModal] = useState<
@@ -907,10 +951,9 @@ export default function SettlementInfoTab({
       const next = [...fields, newField];
       setFields(next);
       persistFields(next);
-      setTiers((prev) => {
+      commitTiers((prev) => {
         const empty = (draftType === "number" || draftType === "percent" || draftType === "formula") ? null : "";
         const updated = prev.map((t) => ({ ...t, [key]: empty }));
-        persist(updated);
         return updated;
       });
     } else if (fieldEditModal.mode === "rename") {
@@ -970,7 +1013,7 @@ export default function SettlementInfoTab({
       });
       setFields(next);
       persistFields(next);
-      setTiers((prev) => {
+      commitTiers((prev) => {
         const updated = prev.map((t) => {
           const v = t[key];
           let conv: string | number | null;
@@ -983,12 +1026,11 @@ export default function SettlementInfoTab({
           }
           return { ...t, [key]: conv };
         });
-        persist(updated);
         return updated;
       });
     }
     setFieldEditModal(null);
-  }, [fieldEditModal, draftLabel, draftType, draftFormula, draftFormulaResult, draftDateFormula, draftOptions, validateDraftFormula, validateDraftConditional, fields, persistFields, persist, columnScopeMode, draftScope]);
+  }, [fieldEditModal, draftLabel, draftType, draftFormula, draftFormulaResult, draftDateFormula, draftOptions, validateDraftFormula, validateDraftConditional, fields, persistFields, commitTiers, columnScopeMode, draftScope]);
 
   // ── 수식 빌더 도우미 ──
   // 수식 항에서 고를 수 있는 컬럼 목록 (숫자·퍼센트·수식만, 편집 중인 자기 자신은 제외)
@@ -1022,17 +1064,16 @@ export default function SettlementInfoTab({
     const next = fields.filter((f) => f.key !== key);
     setFields(next);
     persistFields(next);
-    setTiers((prev) => {
+    commitTiers((prev) => {
       const updated = prev.map((t) => {
         const copy = { ...t };
         delete copy[key];
         return copy;
       });
-      persist(updated);
       return updated;
     });
     setPendingDeleteFieldKey(null);
-  }, [pendingDeleteFieldKey, fields, persistFields, persist]);
+  }, [pendingDeleteFieldKey, fields, persistFields, commitTiers]);
 
   // ── 칸 범위(공통↔커스텀) 변경 — 삭제 후 재생성 없이 그 자리에서 토글(ERP 편집기 전용) ──
   // 저장 시 서버가 공통/커스텀 보관함을 다시 가르므로 칸이 알맞은 보관함으로 옮겨진다. 입력값은 그대로 유지.
@@ -2760,6 +2801,15 @@ export default function SettlementInfoTab({
           </div>
         );
       })()}
+
+      {largePending && (
+        <LargeValueDialog
+          items={largePending.items}
+          tierName={(item) => `${ORDINAL_KO[item.tierIndex] || `${item.tierIndex + 1}차`} ${tierSuffix}`.trim()}
+          onCancel={cancelLargeSave}
+          onConfirm={confirmLargeSave}
+        />
+      )}
 
       {/* 자체 위들리 알림 모달 (브라우저 기본 alert 대체 — 앱 내부 대화상자 의존 없이 자체 완결) */}
       {noticeMsg && (
